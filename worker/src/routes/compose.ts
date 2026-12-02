@@ -78,7 +78,7 @@ compose.post('/upload', async (c) => {
   return c.json({ files: out });
 });
 
-async function resolveFrom(env: Env, user: AuthUser, from: string): Promise<{ sender: MailboxRow; storeBox: MailboxRow }> {
+export async function resolveFrom(env: Env, user: AuthUser, from: string): Promise<{ sender: MailboxRow; storeBox: MailboxRow }> {
   const list = await sendableAddresses(env, user);
   const addr = (from || user.default_from || user.email).toLowerCase();
   const sender = list.find((m) => m.address === addr);
@@ -147,8 +147,54 @@ export async function sendComposed(env: Env, user: AuthUser, p: ComposePayload) 
   }
 
   const { text, html } = buildBodies(mode, body);
+  return deliverAndStore(env, user, {
+    sender,
+    storeBox,
+    fromAddr,
+    to,
+    cc,
+    bcc,
+    subject,
+    text,
+    html,
+    mode,
+    bodySource: body,
+    attachments,
+    threadId,
+    inReplyTo,
+    references,
+    draftId: p.draftId,
+  });
+}
+
+export interface DeliverInput {
+  sender: MailboxRow;
+  storeBox: MailboxRow;
+  fromAddr: Address;
+  to: Address[];
+  cc: Address[];
+  bcc: Address[];
+  subject: string;
+  text: string;
+  html: string | null;
+  mode: 'markdown' | 'plain' | 'html';
+  bodySource: string | null;
+  attachments: { filename: string; contentType: string; content: Uint8Array; srcKey: string | null }[];
+  threadId: string | null;
+  inReplyTo: string | null;
+  references: string[];
+  draftId?: string | null;
+  /** 客户端自带的 Message-ID（SMTP 网关），为空则自动生成 */
+  messageIdHeader?: string | null;
+}
+
+/** 发送并入库（网页写信与 SMTP 网关共用） */
+export async function deliverAndStore(env: Env, user: AuthUser, d: DeliverInput) {
+  const { sender, storeBox, fromAddr, to, cc, bcc, subject, text, html, mode, attachments, inReplyTo, references } = d;
+  let threadId = d.threadId;
+  const total = attachments.reduce((n, a) => n + a.content.byteLength, 0);
   const id = uid('msg');
-  const messageIdHeader = `${crypto.randomUUID()}@${domainOf(sender.address)}`;
+  const messageIdHeader = d.messageIdHeader || `${crypto.randomUUID()}@${domainOf(sender.address)}`;
   const headers: Record<string, string> = { 'X-Entity-Ref-ID': id };
   if (inReplyTo) headers['In-Reply-To'] = `<${inReplyTo}>`;
   if (references.length) headers['References'] = references.map((r) => `<${r}>`).join(' ');
@@ -177,7 +223,7 @@ export async function sendComposed(env: Env, user: AuthUser, p: ComposePayload) 
     const key = `attachments/${id}/${name}`;
     await env.BUCKET.put(key, a.content, { httpMetadata: { contentType: a.contentType } });
     attRows.push({ id: uid('att'), name, mime: a.contentType, size: a.content.byteLength, key });
-    if (a.srcKey.startsWith(`uploads/${user.id}/`)) await env.BUCKET.delete(a.srcKey);
+    if (a.srcKey?.startsWith(`uploads/${user.id}/`)) await env.BUCKET.delete(a.srcKey);
   }
 
   if (!threadId) threadId = await findOrCreateThread(env, { mailboxId: storeBox.id, subject, inReplyTo, references, ts });
@@ -207,7 +253,7 @@ export async function sendComposed(env: Env, user: AuthUser, p: ComposePayload) 
       stored.body_html,
       stored.body_r2_key,
       mode,
-      body,
+      d.bodySource,
       rawKey,
       size,
       attRows.length ? 1 : 0,
@@ -232,8 +278,8 @@ export async function sendComposed(env: Env, user: AuthUser, p: ComposePayload) 
   await refreshThread(env, threadId);
   await touchContacts(env, user.id, [...to, ...cc, ...bcc], [sender.address]);
 
-  if (p.draftId) {
-    await env.DB.prepare(`DELETE FROM messages WHERE id = ? AND user_id = ? AND status = 'draft'`).bind(p.draftId, user.id).run();
+  if (d.draftId) {
+    await env.DB.prepare(`DELETE FROM messages WHERE id = ? AND user_id = ? AND status = 'draft'`).bind(d.draftId, user.id).run();
   }
   return { ok: true, id, threadId, provider: result.provider, providerId: result.providerId, mode };
 }

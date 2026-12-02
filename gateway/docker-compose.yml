@@ -1,0 +1,18 @@
+# 在 VPS 上运行网关。证书用 certbot 申请后挂载进来，例如：
+#   certbot certonly --standalone -d imap.msfts.org
+services:
+  gateway:
+    build: .
+    restart: unless-stopped
+    environment:
+      CLOUD_MAIL_URL: https://mail.msfts.org
+      HOSTNAME_PUBLIC: imap.msfts.org
+      TLS_CERT: /etc/letsencrypt/live/imap.msfts.org/fullchain.pem
+      TLS_KEY: /etc/letsencrypt/live/imap.msfts.org/privkey.pem
+    volumes:
+      # 挂载整个目录：live/ 里是指向 archive/ 的符号链接
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    ports:
+      - "993:993"
+      - "465:465"
+      - "587:587"

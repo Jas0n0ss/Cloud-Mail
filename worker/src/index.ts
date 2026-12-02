@@ -16,6 +16,8 @@ import composeRoutes, { sendComposed, type ComposePayload } from './routes/compo
 import contactsRoutes from './routes/contacts';
 import { downloads, files } from './routes/files';
 import settingsRoutes from './routes/settings';
+import autoconfigRoutes from './routes/autoconfig';
+import syncRoutes from './routes/sync';
 import threadsRoutes from './routes/threads';
 import { currentUser } from './lib/auth';
 
@@ -41,6 +43,7 @@ app.use('/api/*', async (c, next) => {
 app.get('/api/health', (c) => c.json({ ok: true, app: c.env.APP_NAME || 'Cloud-Mail', time: new Date().toISOString() }));
 
 app.route('/api/auth', authRoutes);
+app.route('/', autoconfigRoutes);
 
 const api = new Hono<AppEnv>();
 api.use('*', requireAuth);
@@ -51,6 +54,7 @@ api.route('/', downloads);
 api.route('/contacts', contactsRoutes);
 api.route('/settings', settingsRoutes);
 api.route('/ai', aiRoutes);
+api.route('/sync', syncRoutes);
 
 /** 便捷外部接口：POST /api/send（与 /api/compose/send 相同，适合 API Key 调用） */
 api.post('/send', async (c) => {

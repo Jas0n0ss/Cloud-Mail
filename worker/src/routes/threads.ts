@@ -168,7 +168,7 @@ threads.get('/:id', async (c) => {
   return c.json({ thread: formatThread(fresh || t), messages });
 });
 
-async function applyAction(env: Env, ids: string[], action: string): Promise<void> {
+export async function applyAction(env: Env, ids: string[], action: string): Promise<void> {
   const ph = inClause(ids.length);
   if (action === 'spam' || action === 'phishing') {
     const reason = action === 'phishing' ? '你报告为钓鱼邮件' : '你手动标记为垃圾邮件';

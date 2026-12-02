@@ -13,6 +13,7 @@ import {
   RefreshCw,
   ShieldBan,
   ShieldCheck,
+  Smartphone,
   Sun,
   Trash2,
   Upload,
@@ -22,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Empty, Field, Modal, Segmented, Spinner, Switch, useAsync, useToast } from '../components/ui';
-import { api } from '../lib/api';
+import { api, downloadFile } from '../lib/api';
 import { formatTime } from '../lib/format';
 import { navigate } from '../lib/router';
 import { useApp } from '../lib/store';
@@ -37,6 +38,7 @@ const TABS = [
   { id: 'domains', label: '域名', icon: <Globe size={15} />, admin: true },
   { id: 'mailboxes', label: '邮箱与别名', icon: <AtSign size={15} />, admin: true },
   { id: 'users', label: '用户', icon: <Users size={15} />, admin: true },
+  { id: 'clients', label: '邮件客户端', icon: <Smartphone size={15} /> },
   { id: 'apikeys', label: 'API Key', icon: <KeyRound size={15} /> },
 ];
 
@@ -72,6 +74,7 @@ export default function Settings({ tab }: { tab: string }) {
           {current === 'domains' && <Domains />}
           {current === 'mailboxes' && <Mailboxes />}
           {current === 'users' && <UsersAdmin />}
+          {current === 'clients' && <MailClients />}
           {current === 'apikeys' && <ApiKeys />}
         </div>
       </div>
@@ -1342,6 +1345,122 @@ interface KeyRow {
   expires_at: number | null;
   revoked_at: number | null;
   created_at: number;
+}
+
+// ======================= 邮件客户端（IMAP / SMTP） =======================
+interface ClientConfig {
+  enabled: boolean;
+  host: string | null;
+  ports: { imap: number; smtp: number; submission: number };
+  username: string;
+}
+
+function MailClients() {
+  const toast = useToast();
+  const { data } = useAsync(() => api.get<ClientConfig>('/sync/client-config'), []);
+  const [created, setCreated] = useState<string | null>(null);
+
+  if (!data) {
+    return (
+      <div className="flex justify-center p-8">
+        <Spinner />
+      </div>
+    );
+  }
+  const host = data.host || '（网关未部署）';
+  const copy = (v: string) => navigator.clipboard.writeText(v).then(() => toast('已复制', 'success'));
+  const Val = ({ v }: { v: string }) => (
+    <button className="flex items-center gap-1.5 font-mono text-[13px] text-fg-2 hover:text-fg" onClick={() => copy(v)} title="复制">
+      {v}
+      <Copy size={13} />
+    </button>
+  );
+
+  async function createPassword() {
+    const device = prompt('这个密码给哪台设备用？（用于区分，可随时吊销）', 'iPhone 邮件');
+    if (!device) return;
+    try {
+      const r = await api.post<{ key: string }>('/settings/api-keys', { name: `邮件客户端：${device}` });
+      setCreated(r.key);
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+
+  return (
+    <>
+      {!data.enabled && (
+        <div className="card mb-5 rounded-2xl p-4 text-[13px] text-fg-2">
+          IMAP / SMTP 网关还没有部署。部署后在 Worker 环境变量里设置 <code>MAIL_CLIENT_HOST</code>，这里会显示服务器地址，客户端也能自动识别。部署方法见仓库里的 DEPLOY.md。
+        </div>
+      )}
+      <Group
+        title="客户端密码"
+        desc="在 Outlook、iPhone 邮件、Gmail App 等客户端里登录时，用户名填邮箱地址，密码填这里生成的客户端密码（不是网页登录密码）。每台设备单独生成一个，丢失设备时在「API Key」里吊销即可。"
+        action={
+          <button className="btn btn-primary !h-7" onClick={createPassword}>
+            <Plus size={14} /> 生成客户端密码
+          </button>
+        }
+      >
+        <Row first label="用户名" hint="所有客户端都填完整邮箱地址">
+          <Val v={data.username} />
+        </Row>
+        <Row label="密码" hint="点击右上角生成，只显示一次" />
+      </Group>
+
+      <Group title="服务器设置" desc="客户端无法自动识别时，按下面的信息手动填写">
+        <Row first label="收件服务器（IMAP）" hint={`端口 ${data.ports.imap}，SSL/TLS`}>
+          <Val v={host} />
+        </Row>
+        <Row label="发件服务器（SMTP）" hint={`端口 ${data.ports.smtp}（SSL/TLS），或 ${data.ports.submission}（STARTTLS）；需要身份验证，与收件服务器使用相同的用户名和密码`}>
+          <Val v={host} />
+        </Row>
+      </Group>
+
+      <Group title="快速设置">
+        <Row
+          first
+          label="iPhone / iPad / Mac"
+          hint="下载描述文件后，在「设置 → 已下载的描述文件」中安装，按提示输入客户端密码"
+        >
+          <button
+            className="btn !h-7"
+            disabled={!data.enabled}
+            onClick={() => downloadFile('/sync/mobileconfig', 'cloud-mail.mobileconfig').catch((e) => toast(e.message, 'error'))}
+          >
+            下载描述文件
+          </button>
+        </Row>
+        <Row label="Outlook（Windows、Mac、iOS、Android）" hint="添加账户 → 输入邮箱地址 → 选择 IMAP → 填入上面的服务器设置和客户端密码" />
+        <Row label="Gmail App、Thunderbird 等" hint="选择「其他 / IMAP」账户，输入邮箱地址后通常会自动识别服务器" />
+      </Group>
+
+      <Group title="说明">
+        <div className="space-y-1.5 p-4 text-[13px] text-fg-2">
+          <p>文件夹对应关系：收件箱、已发送、草稿、归档、垃圾邮件、垃圾箱，与网页版保持同步。</p>
+          <p>在客户端里移动或删除一封邮件，会移动它所在的整个会话；已读、星标会同步到网页版。</p>
+          <p>新邮件大约 20 秒内推送到客户端。从客户端发出的邮件会出现在网页版的「已发送」里。</p>
+        </div>
+      </Group>
+
+      <Modal
+        open={!!created}
+        onClose={() => setCreated(null)}
+        title="客户端密码已生成"
+        footer={
+          <button className="btn btn-primary" onClick={() => setCreated(null)}>
+            我已保存
+          </button>
+        }
+      >
+        <p className="mb-3 text-[13px] text-fg-2">请立即在客户端中填入，关闭后无法再次查看。</p>
+        <button className="code-view w-full break-all rounded-xl p-3 text-left font-mono text-[13px]" onClick={() => created && copy(created)}>
+          {created}
+        </button>
+      </Modal>
+    </>
+  );
 }
 
 function ApiKeys() {

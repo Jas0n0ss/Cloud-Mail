@@ -452,6 +452,108 @@ curl -X POST https://mail.msfts.org/api/send -H "X-API-Key: cm_xxx" -H "Content-
 | POST / DELETE | `/settings/sender-rules` | 添加 `{kind: 'block'|'safe', pattern}` / 删除名单条目 |
 | GET | `/health` | 健康检查（无需鉴权） |
 
+### 6.7 IMAP / SMTP 网关接口
+
+供 `gateway/` 调用，也可以自己写同步工具。文件夹名：`INBOX` `Sent` `Drafts` `Archive` `Junk` `Trash`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/sync/folders` | 各文件夹的邮件数、未读数、`uidNext`、`uidValidity` |
+| GET | `/sync/folders/:folder/messages` | 文件夹内全部邮件：`id` `uid` `seen` `flagged` `draft` `size` `date` |
+| GET | `/sync/messages/:id/raw` | 邮件原文（`message/rfc822`） |
+| POST | `/sync/flags` | `{ids, seen?, flagged?}` |
+| POST | `/sync/move` | `{ids, folder}`，移动所在线程 |
+| POST | `/sync/expunge` | `{ids, folder}`：垃圾箱里彻底删除，其他文件夹移到垃圾箱，草稿直接删除 |
+| POST | `/sync/send` | `{raw(base64), mailFrom?, rcptTo?}`：发送客户端提交的 MIME 邮件 |
+| POST | `/sync/append` | `{folder, raw(base64), seen?}`：保存草稿或导入副本，按 Message-ID 去重 |
+| GET | `/sync/client-config` | 网关主机名与端口 |
+| GET | `/sync/mobileconfig` | iPhone / Mac 配置描述文件 |
+
+## 7. IMAP / SMTP 网关（Outlook、手机邮件 App）
+
+Worker 只能处理 HTTP 请求，不能监听 IMAP（993）和 SMTP（465 / 587）端口。`gateway/` 是一个独立的 Node.js 服务，把 IMAP / SMTP 命令翻译成对 `/api/sync/*` 的调用。它不存任何邮件，数据仍然只在 D1 和 R2 里。
+
+```mermaid
+flowchart LR
+    Client[Outlook / iPhone 邮件 / Gmail App] -->|"IMAP 993 · SMTP 465/587"| GW[gateway<br/>Node.js]
+    GW -->|"HTTPS /api/sync/*<br/>X-API-Key"| W[Cloud-Mail Worker]
+    W --> D1[(D1)]
+    W --> R2[(R2)]
+    W --> Resend[Resend]
+```
+
+### 7.1 登录方式
+
+客户端里用户名填邮箱地址，密码填「客户端密码」。客户端密码就是 API Key，在 设置 → 邮件客户端 里生成，每台设备一个，丢了设备在 设置 → API Key 里吊销。网页登录密码不能用于客户端。同一 IP 连续 5 次登录失败会被拒绝 15 分钟。
+
+### 7.2 部署位置
+
+| 位置 | 是否可行 | 说明 |
+| --- | --- | --- |
+| 一台小 VPS（推荐） | 可行 | 每月约 4–6 美元，直接监听 993 / 465 / 587 |
+| Cloudflare Containers | 需要 Enterprise | 容器不能直接接收公网 TCP，只能经 Spectrum（Enterprise 付费项）转给 Worker 的 `connect()`，再转给容器 |
+
+### 7.3 在 VPS 上部署
+
+1. 把 `imap.msfts.org` 的 A 记录指向 VPS，**关闭代理（灰云）**，否则 IMAP / SMTP 流量过不去。
+2. 申请证书：
+
+   ```bash
+   sudo certbot certonly --standalone -d imap.msfts.org
+   ```
+
+3. 复制 `gateway/` 到 VPS，按需修改 `docker-compose.yml` 里的域名，然后启动：
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+4. 证书续期后重启网关，让它读取新证书（可写进 certbot 的 `--deploy-hook`）：
+
+   ```bash
+   docker compose restart gateway
+   ```
+
+5. 在 `wrangler.toml` 里设置 `MAIL_CLIENT_HOST = "imap.msfts.org"`，再执行 `npm run deploy`。设置页会显示服务器地址，Thunderbird 和 Outlook 的自动配置、iPhone 描述文件也随之生效。
+6. 执行一次远程迁移（为邮件分配 IMAP UID）：
+
+   ```bash
+   npm run db:migrate:remote
+   ```
+
+7. 如果站点开了 Bot Fight Mode、「I'm Under Attack」或者对 `/api/*` 的质询规则，网关的请求会被拦下（返回 403 和 `cf-mitigated: challenge`）。在 Security → WAF 加一条自定义规则：路径以 `/api/sync/` 或 `/api/auth/me` 开头且带 `X-API-Key` 请求头时跳过质询；Bot Fight Mode 不能被规则跳过，需要关掉。
+
+### 7.4 网关环境变量
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `CLOUD_MAIL_URL` | `http://localhost:8787` | Worker 地址 |
+| `TLS_CERT` / `TLS_KEY` | 无 | 证书和私钥路径；不设置则以明文端口运行，只用于本地开发 |
+| `IMAP_PORT` | 993（无证书时 1143） | IMAP 隐式 TLS |
+| `SMTP_PORT` | 465（无证书时 1465） | SMTP 隐式 TLS |
+| `SUBMISSION_PORT` | 587 | SMTP STARTTLS，仅在有证书时启用 |
+| `HOSTNAME_PUBLIC` | `localhost` | SMTP 问候语里的主机名 |
+| `BIND_HOST` | 有证书时 `0.0.0.0`，否则 `127.0.0.1` | 监听地址 |
+| `IMAP_IDLE_POLL_MS` | 20000 | IDLE 时检查新邮件的间隔 |
+| `IMAP_CACHE_MB` | 128 | 邮件原文内存缓存上限 |
+
+### 7.5 本地开发
+
+```bash
+npx wrangler dev --port 8788 --var SEND_PROVIDER:log
+cd gateway && npm install && npm run dev
+```
+
+网关监听 `127.0.0.1:1143`（IMAP）和 `1465`（SMTP），用 Thunderbird 或 Python 的 `imaplib` / `smtplib` 连接测试。
+
+### 7.6 行为说明
+
+- 文件夹固定为 收件箱、已发送、草稿、归档、垃圾邮件、垃圾箱，不能新建。
+- Cloud-Mail 按会话管理文件夹，所以在客户端移动或删除一封邮件，会移动它所在的整个会话。
+- 在垃圾箱里删除是彻底删除；在其他文件夹删除是移到垃圾箱。
+- 客户端发出的邮件经 Resend 投递，出现在「已发送」；客户端再往「已发送」存副本时按 Message-ID 去重。
+- 支持 IDLE，新邮件约 20 秒内推送。
+
 ---
 
 ## 常见问题
@@ -461,6 +563,8 @@ curl -X POST https://mail.msfts.org/api/send -H "X-API-Key: cm_xxx" -H "Content-
 **发信报 `RESEND_API_KEY 未配置`**：执行 `npx wrangler secret put RESEND_API_KEY`。报 `domain is not verified` 时，回到 Resend 检查域名状态。
 
 **页面提示数据库尚未初始化**：执行 `npm run db:migrate:remote`（本地为 `:local`）。
+
+**客户端登录失败**：用户名必须是完整邮箱地址，密码是 设置 → 邮件客户端 里生成的客户端密码。网关日志出现 `HTTP 403` 时，见 7.3 第 7 步的 WAF 设置。
 
 **忘记管理员密码**：`npm run admin:init:remote -- --password '新密码'`。
 

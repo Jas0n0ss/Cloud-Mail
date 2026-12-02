@@ -20,7 +20,7 @@ routes = [
 directory = "./web/dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/.well-known/autoconfig/*", "/mail/config-v1.1.xml", "/autodiscover/*", "/Autodiscover/*"]
 
 # ---------- 非敏感环境变量 ----------
 # 敏感值（JWT_SECRET / ENCRYPTION_KEY / RESEND_API_KEY / AI_API_KEY / ADMIN_PASSWORD）
@@ -39,6 +39,8 @@ AI_AUTO_CLASSIFY = "false"
 JWT_EXPIRES_HOURS = "168"
 # 未匹配到邮箱的来信：reject（退信）/ admin（投递给管理员邮箱）
 UNKNOWN_RECIPIENT_POLICY = "admin"
+# IMAP / SMTP 网关主机名（见 gateway/），留空表示未部署，客户端自动配置不会生效
+MAIL_CLIENT_HOST = ""
 
 # ---------- D1 数据库 ----------
 # 执行 `wrangler d1 create cloud-mail-db` 后，把输出的 database_id 填到下面

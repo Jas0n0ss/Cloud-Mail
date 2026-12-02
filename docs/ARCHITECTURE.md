@@ -34,6 +34,12 @@ Worker 的三个入口都在 [`worker/src/index.ts`](../worker/src/index.ts)：
 | `email` | Email Routing 投递 | `handleEmail()` 解析、筛选、入库 |
 | `scheduled` | Cron `0 3 * * *` | `purgeOldSpam()` 把过期垃圾邮件移到垃圾箱 |
 
+IMAP / SMTP 客户端通过独立的 `gateway/` 服务接入：它监听 993 / 465 / 587，把协议命令转成对 `/api/sync/*` 的 HTTPS 调用，自身不存数据。详见 [DEPLOY.md](../DEPLOY.md) 第 7 节。
+
+### IMAP UID
+
+IMAP 要求同一文件夹内 UID 严格递增、不复用。迁移 `0003_imap_uid.sql` 给 `messages` 加了全局递增的 `uid` 列，并用触发器在三种情况下分配新 UID：新邮件入库、草稿内容变化、线程换文件夹（归档、删除、标记垃圾）。客户端看到的效果是旧 UID 消失、新 UID 出现，与真实的邮件移动一致。
+
 ## 技术栈
 
 | 层 | 选型 | 用途 |
@@ -56,7 +62,7 @@ cloud-mail/
 ├── worker/src/
 │   ├── index.ts          # 三个入口：fetch / email / scheduled
 │   ├── env.ts            # 环境变量与绑定的类型
-│   ├── routes/           # Hono 路由：auth、threads、compose、files、ai、contacts、settings
+│   ├── routes/           # Hono 路由：auth、threads、compose、files、ai、contacts、settings、sync、autoconfig
 │   └── lib/
 │       ├── inbound.ts    # 收信流程
 │       ├── security.ts   # 垃圾邮件筛选、发件人名单
@@ -72,6 +78,7 @@ cloud-mail/
 │   ├── pages/            # Mail、Drive、Contacts、Settings、Login
 │   ├── components/       # Reader、Composer、Sidebar、HtmlEmail、FilePreview …
 │   └── lib/              # api、store、router、theme、wallpaper
+├── gateway/              # IMAP / SMTP 网关（Node.js，独立部署）
 ├── shared/markdown.ts    # 前后端共用的 Markdown 渲染
 ├── migrations/           # D1 迁移脚本
 └── wrangler.toml         # Worker、D1、R2、Cron 配置
