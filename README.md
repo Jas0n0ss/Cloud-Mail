@@ -46,6 +46,7 @@ flowchart LR
 | [docs/FEATURES.md](docs/FEATURES.md) | 产品功能和各功能入口 |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 架构图、收发信流程、数据模型、前端结构、安全设计 |
 | [docs/AI.md](docs/AI.md) | AI 渠道、模型自动回退、全部提示词原文与设计理由 |
+| [docs/TODO.md](docs/TODO.md) | 待办清单：IMAP / SMTP 支持等 |
 | [DEPLOY.md](DEPLOY.md) | 本地开发、部署到 Cloudflare、DNS 与 Resend 配置、API 接口 |
 
 ## 快速开始
