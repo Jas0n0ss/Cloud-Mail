@@ -45,7 +45,7 @@ cd cloud-mail
 npm install
 ```
 
-复制环境变量（仓库里已经生成了一份 `.dev.vars`，包含管理员账号和随机生成的 `JWT_SECRET` / `ENCRYPTION_KEY`；没有的话从示例复制）：
+复制环境变量示例，再填入管理员账号，并为 `JWT_SECRET`、`ENCRYPTION_KEY` 生成随机值（`.dev.vars` 不会提交到仓库）：
 
 ```bash
 cp .env.example .dev.vars
