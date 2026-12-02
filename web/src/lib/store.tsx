@@ -1,0 +1,121 @@
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { api, getToken, onUnauthorized, setToken } from './api';
+import type { ComposeInit, Mailbox, User } from './types';
+
+interface Counts {
+  inbox: number;
+  spam: number;
+  drafts: number;
+  perMailbox: Record<string, number>;
+}
+
+interface AppState {
+  user: User | null;
+  mailboxes: Mailbox[];
+  appName: string;
+  ready: boolean;
+  counts: Counts;
+  /** 只显示当前登录邮箱的邮件：登录地址对应的邮箱 ID（找不到时为 'all'） */
+  mailboxFilter: string;
+  refreshMe: () => Promise<void>;
+  refreshCounts: () => Promise<void>;
+  login: (token: string) => Promise<void>;
+  logout: () => void;
+  compose: ComposeInit | null;
+  openComposer: (init?: ComposeInit) => void;
+  closeComposer: () => void;
+  dataVersion: number;
+  bump: () => void;
+}
+
+const Ctx = createContext<AppState>(null as unknown as AppState);
+export const useApp = () => useContext(Ctx);
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
+  const [appName, setAppName] = useState('Cloud-Mail');
+  const [ready, setReady] = useState(false);
+  const [counts, setCounts] = useState<Counts>({ inbox: 0, spam: 0, drafts: 0, perMailbox: {} });
+  const [compose, setCompose] = useState<ComposeInit | null>(null);
+  const [dataVersion, setDataVersion] = useState(0);
+
+  const refreshMe = useCallback(async () => {
+    if (!getToken()) {
+      setUser(null);
+      setReady(true);
+      return;
+    }
+    try {
+      const r = await api.get<{ user: User; mailboxes: Mailbox[]; app: { name: string } }>('/auth/me');
+      setUser(r.user);
+      setMailboxes(r.mailboxes);
+      setAppName(r.app.name);
+    } catch {
+      setUser(null);
+    } finally {
+      setReady(true);
+    }
+  }, []);
+
+  const mailboxFilter = mailboxes.find((m) => !m.alias_of && m.address === user?.email?.toLowerCase())?.id || 'all';
+
+  const refreshCounts = useCallback(async () => {
+    if (!getToken()) return;
+    try {
+      setCounts(await api.get<Counts>(`/threads/counts?mailbox=${encodeURIComponent(mailboxFilter)}`));
+    } catch {
+      /* ignore */
+    }
+  }, [mailboxFilter]);
+
+  useEffect(() => {
+    refreshMe();
+    return onUnauthorized(() => setUser(null));
+  }, [refreshMe]);
+
+  useEffect(() => {
+    if (!user) return;
+    refreshCounts();
+    const t = setInterval(() => {
+      refreshCounts();
+      setDataVersion((v) => v + 1);
+    }, 60_000);
+    return () => clearInterval(t);
+  }, [user, refreshCounts]);
+
+  const unread = counts.inbox;
+  useEffect(() => {
+    document.title = unread ? `(${unread}) ${appName}` : appName;
+  }, [unread, appName]);
+
+  const value: AppState = {
+    user,
+    mailboxes,
+    appName,
+    ready,
+    counts,
+    mailboxFilter,
+    refreshMe,
+    refreshCounts,
+    login: async (token) => {
+      setToken(token);
+      await refreshMe();
+    },
+    logout: () => {
+      setToken(null);
+      setUser(null);
+      setCompose(null);
+      window.location.hash = '';
+    },
+    compose,
+    openComposer: (init = {}) => setCompose({ ...init }),
+    closeComposer: () => setCompose(null),
+    dataVersion,
+    bump: () => {
+      setDataVersion((v) => v + 1);
+      refreshCounts();
+    },
+  };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}

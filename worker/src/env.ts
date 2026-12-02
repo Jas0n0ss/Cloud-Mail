@@ -1,0 +1,46 @@
+export interface Env {
+  DB: D1Database;
+  BUCKET: R2Bucket;
+  ASSETS: Fetcher;
+
+  APP_NAME?: string;
+  MAIL_DOMAINS?: string;
+  DEFAULT_FROM_NAME?: string;
+  ADMIN_EMAIL?: string;
+  ADMIN_PASSWORD?: string;
+
+  JWT_SECRET?: string;
+  ENCRYPTION_KEY?: string;
+  JWT_EXPIRES_HOURS?: string;
+
+  SEND_PROVIDER?: string;
+  RESEND_API_KEY?: string;
+  ARCHIVE_SENT_TO_R2?: string;
+
+  AI_PROVIDER?: string;
+  AI_BASE_URL?: string;
+  AI_API_KEY?: string;
+  AI_MODEL?: string;
+  AI_AUTO_CLASSIFY?: string;
+
+  UNKNOWN_RECIPIENT_POLICY?: string;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  role: 'admin' | 'member';
+  default_from: string | null;
+  via: 'jwt' | 'api_key';
+}
+
+export type AppEnv = {
+  Bindings: Env;
+  Variables: { user: AuthUser };
+};
+
+export interface Address {
+  name: string;
+  address: string;
+}

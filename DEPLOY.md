@@ -1,0 +1,467 @@
+# Cloud-Mail 部署指南
+
+Cloud-Mail 跑在一个 Cloudflare Worker 上：Hono 提供 `/api/*` 接口，Workers Assets 托管 React 前端，`email()` 处理器接收 Email Routing 转来的邮件。元数据存 D1，原始 `.eml`、附件和云盘文件存 R2，发信走 Resend。
+
+本文按这个顺序组织：快速开始 → 部署教程 → 环境配置 → 邮件发送 → AI 接入与系统设置 → API 接口。
+
+本项目的预设值：
+
+| 项目 | 值 |
+| --- | --- |
+| 项目目录 | `cloud-mail` |
+| 工作台名称 / 默认发件人名称 | `Cloud-Mail` |
+| 邮箱域名 | `msfts.org` |
+| 访问地址 | `https://mail.msfts.org`（Workers 自定义域名，已关闭 workers.dev 地址） |
+| D1 数据库 | `cloud-mail-db` |
+| R2 存储桶 | `cloud-mail-storage` |
+| 初始管理员 | `admin@msfts.org`（密码在 `.dev.vars` / Secret 中设置） |
+| 发信渠道 | Resend（`RESEND_API_KEY`） |
+| 鉴权 | JWT（网页登录）+ API Key（外部调用），无公开注册 |
+
+```mermaid
+flowchart LR
+    S[外部发件人] -->|SMTP| ER[Cloudflare Email Routing]
+    ER -->|email 事件| W[Worker: cloud-mail]
+    U[浏览器] -->|HTTPS| W
+    W -->|/api/*| H[Hono API]
+    W -->|其余路径| A[Workers Assets<br/>React SPA]
+    H --> D1[(D1: cloud-mail-db)]
+    H --> R2[(R2: cloud-mail-storage)]
+    H -->|发信| RS[Resend API]
+    H -->|摘要/回复/润色| AI[OpenAI / Claude / Gemini / DeepSeek / 兼容接口]
+```
+
+---
+
+## 1. 快速开始（本地开发）
+
+需要 Node.js 20 或更高版本。
+
+```bash
+cd cloud-mail
+```
+
+```bash
+npm install
+```
+
+复制环境变量（仓库里已经生成了一份 `.dev.vars`，包含管理员账号和随机生成的 `JWT_SECRET` / `ENCRYPTION_KEY`；没有的话从示例复制）：
+
+```bash
+cp .env.example .dev.vars
+```
+
+初始化本地 D1：
+
+```bash
+npm run db:migrate:local
+```
+
+启动开发环境（先构建一次前端，然后同时启动 `wrangler dev :8787` 和 `vite :5173`）：
+
+```bash
+npm run dev
+```
+
+打开 `http://localhost:5173`，用 `admin@msfts.org` 和 `.dev.vars` 里的 `ADMIN_PASSWORD` 登录。管理员在第一次请求 API 时自动创建；也可以手动执行：
+
+```bash
+npm run admin:init:local
+```
+
+本地模拟收信（`wrangler dev` 提供的测试入口）：
+
+```bash
+curl -X POST "http://localhost:8787/cdn-cgi/handler/email?from=alice@example.net&to=admin@msfts.org" --data-binary @test.eml
+```
+
+本地不想真的发信时，加上 `--var SEND_PROVIDER:log`，发信内容只打印到终端：
+
+```bash
+npx wrangler dev --port 8787 --var SEND_PROVIDER:log
+```
+
+> 8787 端口被占用时，换一个端口启动 Worker，再让 Vite 指过去：`API_TARGET=http://localhost:8788 npm run dev:web`。
+
+### 目录结构
+
+```text
+cloud-mail/
+├── wrangler.toml            # Worker、D1、R2、Assets 配置
+├── .env.example             # 环境变量说明（本地复制为 .dev.vars）
+├── migrations/0001_init.sql # D1 表结构与索引
+├── scripts/
+│   ├── setup.mjs            # 一键创建 D1 / R2 并写回 database_id
+│   └── init-admin.mjs       # 初始化或重置管理员
+├── shared/markdown.ts       # Markdown → 邮件 HTML（写信预览与发信共用）
+├── worker/src/
+│   ├── index.ts             # 入口：fetch + email
+│   ├── lib/                 # 鉴权、加密、收信解析、线程聚合、MIME、Resend、AI 适配器
+│   └── routes/              # auth / threads / compose / files / contacts / settings / ai
+└── web/                     # React + Vite + Tailwind 前端
+```
+
+---
+
+## 2. 部署教程
+
+### 2.1 登录 Cloudflare
+
+```bash
+npx wrangler login
+```
+
+### 2.2 创建 D1 和 R2
+
+可以用一键脚本，它会创建资源、把 `database_id` 写回 `wrangler.toml`，并执行远程迁移：
+
+```bash
+npm run setup
+```
+
+也可以手动执行：
+
+```bash
+npx wrangler d1 create cloud-mail-db
+```
+
+把输出里的 `database_id` 填进 `wrangler.toml` 的 `[[d1_databases]]`，然后：
+
+```bash
+npx wrangler r2 bucket create cloud-mail-storage
+```
+
+```bash
+npm run db:migrate:remote
+```
+
+### 2.3 设置密钥
+
+敏感配置不要写进 `wrangler.toml`，逐个用 Secret 设置：
+
+```bash
+npx wrangler secret put JWT_SECRET
+```
+
+```bash
+npx wrangler secret put ENCRYPTION_KEY
+```
+
+```bash
+npx wrangler secret put ADMIN_PASSWORD
+```
+
+```bash
+npx wrangler secret put RESEND_API_KEY
+```
+
+```bash
+npx wrangler secret put AI_API_KEY
+```
+
+`JWT_SECRET` 和 `ENCRYPTION_KEY` 用随机串，例如 `openssl rand -base64 48` 的输出。`ENCRYPTION_KEY` 用来加密数据库里的 AI API Key，设置后不要更换，否则已保存的 Key 无法解密，需要重新填写。
+
+### 2.4 部署
+
+```bash
+npm run deploy
+```
+
+这条命令会先做类型检查、构建前端，再执行 `wrangler deploy`。部署完成后访问 `https://mail.msfts.org`。
+
+第一次打开任意 API 时，Worker 会用 `ADMIN_EMAIL` / `ADMIN_PASSWORD` 创建管理员（仅在 `users` 表为空时执行一次）。如果想在部署前就建好账号，或忘记了密码需要重置：
+
+```bash
+npm run admin:init:remote
+```
+
+### 2.5 自定义域名
+
+`wrangler.toml` 已配置自定义域名，部署时 Cloudflare 会自动创建 `mail.msfts.org` 的 DNS 记录和证书（`msfts.org` 需托管在 Cloudflare）：
+
+```toml
+workers_dev = false
+routes = [
+  { pattern = "mail.msfts.org", custom_domain = true }
+]
+```
+
+`workers_dev = false` 会关闭 `*.workers.dev` 默认地址，只能通过 `https://mail.msfts.org` 访问。
+
+### 2.6 配置 Email Routing（收信）
+
+1. Cloudflare 控制台 → 选择 `msfts.org` → **Email** → **Email Routing** → 启用。Cloudflare 会提示添加 MX 和 SPF 记录，点击自动添加。
+2. **Routing rules** → **Catch-all address** → Action 选 **Send to a Worker** → 选择 `cloud-mail` → 启用。
+3. 只想接收部分地址时，不开 Catch-all，改为给每个地址（如 `admin@msfts.org`）单独建一条 **Send to a Worker** 规则。
+
+收到的邮件处理流程：
+
+1. 原始邮件存入 R2：`emails/{year}/{month}/{message_id}.eml`
+2. `postal-mime` 解析正文和附件，附件存入 R2：`attachments/{message_id}/{filename}`
+3. 按 `Message-ID` / `In-Reply-To` / `References` 聚合线程（找不到时退回到"主题 + 30 天窗口"），写入 D1 并更新未读数
+
+收件地址匹配顺序：邮箱 → 别名（投递到目标邮箱）→ 域名的 Catch-all 邮箱 → `UNKNOWN_RECIPIENT_POLICY`（`admin` 投递给管理员，`reject` 直接退信）。
+
+---
+
+## 3. 环境配置
+
+| 变量 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `APP_NAME` | var | `Cloud-Mail` | 侧边栏和登录页显示的名称 |
+| `MAIL_DOMAINS` | var | `msfts.org` | 启动时写入的域名，逗号分隔 |
+| `DEFAULT_FROM_NAME` | var | `Cloud-Mail` | 邮箱未设置显示名时的发件人名称 |
+| `ADMIN_EMAIL` | var | `admin@msfts.org` | 初始管理员邮箱 |
+| `ADMIN_PASSWORD` | secret | — | 初始管理员密码 |
+| `JWT_SECRET` | secret | — | JWT 签名密钥，至少 16 位，建议 32 位以上 |
+| `ENCRYPTION_KEY` | secret | 回退为 `JWT_SECRET` | AES-GCM 加密 AI API Key |
+| `JWT_EXPIRES_HOURS` | var | `168` | 登录有效期（小时） |
+| `SEND_PROVIDER` | var | `resend` | `resend` 或 `log`（只记录不发送） |
+| `RESEND_API_KEY` | secret | — | Resend API Key |
+| `ARCHIVE_SENT_TO_R2` | var | `true` | 发件是否生成标准 MIME 存档到 R2 |
+| `AI_PROVIDER` | var | `openai` | `openai` / `anthropic` / `gemini` / `deepseek` / `openai_compatible` |
+| `AI_BASE_URL` | var | `https://api.openai.com/v1` | 默认 AI 接口地址 |
+| `AI_API_KEY` | secret | — | 默认 AI Key；不设置时只使用「设置 → AI 助手」中的渠道 |
+| `AI_MODEL` | var | 空 | 模型名；留空则自动获取并使用最新可用模型，模型下线时自动切换 |
+| `AI_AUTO_CLASSIFY` | var | `false` | 收信时自动生成摘要、分类、重要度和垃圾判断 |
+| `UNKNOWN_RECIPIENT_POLICY` | var | `admin` | 未匹配地址的处理方式：`admin` 或 `reject` |
+
+`var` 写在 `wrangler.toml` 的 `[vars]`，`secret` 用 `wrangler secret put` 设置；本地开发统一写在 `.dev.vars`。
+
+### 账号与注册
+
+- 没有公开注册入口。登录页只有邮箱和密码，`/api/auth/register` 固定返回 `403`。
+- 账号来源只有三种：首次启动时根据 `ADMIN_EMAIL` 自动创建、`scripts/init-admin.mjs`、管理员在「设置 → 用户」中创建。
+- 修改密码、停用账号或调整角色后，该用户已签发的 JWT 立即失效（`token_version` 递增）。
+
+---
+
+## 4. 邮件发送
+
+### 4.1 在 Resend 中验证域名
+
+1. 登录 [Resend](https://resend.com) → **Domains** → **Add Domain**，填写 `msfts.org`。
+2. 按 Resend 给出的记录在 Cloudflare DNS 中添加（以 Resend 控制台显示的值为准）：
+
+| 类型 | 名称 | 内容 | 用途 |
+| --- | --- | --- | --- |
+| MX | `send` | `feedback-smtp.<region>.amazonses.com`（优先级 10） | 退信处理 |
+| TXT | `send` | `v=spf1 include:amazonses.com ~all` | 发信 SPF |
+| TXT | `resend._domainkey` | `p=MIGfMA0GCSq...` | DKIM 签名 |
+
+3. 等待 Resend 显示 **Verified**。
+4. **API Keys** → 创建一个 Sending access 的 Key → `npx wrangler secret put RESEND_API_KEY`。
+
+### 4.2 SPF / DKIM / DMARC 汇总
+
+| 记录 | 名称 | 推荐值 | 说明 |
+| --- | --- | --- | --- |
+| MX | `@` | `route1/2/3.mx.cloudflare.net` | Email Routing 自动添加 |
+| SPF | `@` | `v=spf1 include:_spf.mx.cloudflare.net ~all` | Email Routing 自动添加；根域只能有一条 SPF |
+| SPF | `send` | `v=spf1 include:amazonses.com ~all` | Resend 发信子域 |
+| DKIM | `resend._domainkey` | Resend 提供的公钥 | 发信签名 |
+| DMARC | `_dmarc` | `v=DMARC1; p=quarantine; rua=mailto:admin@msfts.org; adkim=r; aspf=r` | 建议先用 `p=none` 观察一两周再收紧 |
+
+Resend 使用 `send.msfts.org` 作为 Return-Path，SPF 在子域上对齐；DKIM 签名域是 `msfts.org`，DMARC 可以通过。管理员可以在「设置 → 域名」中点击「检测 DNS」，确认 MX、SPF、DKIM、DMARC 是否生效。
+
+### 4.3 两种正文模式
+
+写信台、快捷回复和 `/api/send` 都区分两种模式：
+
+| 模式 | 发出的内容 | 适合 |
+| --- | --- | --- |
+| Markdown | Markdown 源渲染为带内联样式的 HTML 作为 `text/html`，Markdown 原文作为 `text/plain` 回退 | 需要标题、列表、表格、代码块的邮件 |
+| 原样发送 | 只有 `text/plain`，内容就是输入框里的原始字符、空格和换行，不解析、不改写、不追加任何内容 | 纯文本、命令、需要逐字保留的内容 |
+
+写信预览和发信使用同一份渲染代码（`shared/markdown.ts`），预览里看到的就是收件人收到的样子。签名不会在服务端自动追加，需要时在写信台点「插入签名」：Markdown 模式插入签名 HTML，原样模式插入签名的纯文本。
+
+每封发出的邮件都会生成标准 MIME 报文存入 R2（`emails/{year}/{month}/{message_id}.eml`），附件复制到 `attachments/{message_id}/`，在阅读区可以下载 `.eml`。
+
+---
+
+## 5. AI 接入与系统设置
+
+### 5.1 AI 渠道
+
+两种配置方式，可以同时存在：
+
+1. 环境变量：`AI_PROVIDER`、`AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL`，作为兜底渠道。
+2. 「设置 → AI 助手」：可添加多个渠道，分为个人渠道和全局渠道（仅管理员可建，所有成员可用），每个渠道可单独测试连接、设为默认、填写系统提示词和温度。API Key 用 AES-GCM 加密后存入 D1，界面只显示脱敏值。
+
+选择顺序：请求指定的渠道 → 个人默认渠道 → 全局默认渠道 → 环境变量。
+
+| 服务商 | `provider` | 默认 Base URL | 默认模型 |
+| --- | --- | --- | --- |
+| OpenAI | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` |
+| Claude | `anthropic` | `https://api.anthropic.com` | `claude-sonnet-5-5` |
+| Gemini | `gemini` | `https://generativelanguage.googleapis.com/v1beta` | `gemini-2.5-flash` |
+| DeepSeek | `deepseek` | `https://api.deepseek.com/v1` | `deepseek-chat` |
+| 兼容接口 | `openai_compatible` | 自填（请求 `{base}/chat/completions`） | 自填 |
+
+模型名都可以改，填服务商当前提供的模型即可。
+
+### 5.2 AI 功能
+
+| 位置 | 功能 |
+| --- | --- |
+| 阅读区「AI 摘要」 | 线程摘要、行动项（To-Do）、分类、重要度、垃圾邮件判断，结果保存到线程 |
+| 邮件列表 ✨ | 批量为最多 10 个会话生成摘要和分类，列表中直接显示摘要 |
+| 快捷回复「AI 起草」 | 按语气（简洁 / 专业 / 友好 / 正式）生成回复；输入框里已有的文字会作为回复要点 |
+| 写信台「AI」菜单 | 润色、扩写、纠错、精简、更正式、更友好、中英互译，可撤销 |
+| `AI_AUTO_CLASSIFY=true` | 收信后在后台自动执行摘要与分类 |
+
+### 5.3 其他设置
+
+- **域名**（管理员）：添加域名、检测 DNS、设置 Catch-all 邮箱和域名默认签名。
+- **邮箱与别名**（管理员）：创建邮箱，分配给用户或设为团队共享；别名的来信进入目标邮箱，别名也能作为发件地址。
+- **用户**（管理员）：创建账号、设置角色、停用、重置密码。
+- **签名**：个人签名，可关联特定发件地址。
+- **通用**：浅色 / 深色 / 跟随系统；深色模式下 HTML 邮件默认做深色适配，阅读时可一键切回原始配色；默认正文模式。
+
+### 5.4 垃圾邮件与安全
+
+在「设置 → 垃圾邮件与安全」中配置，参照 Outlook 的垃圾邮件筛选：
+
+- **筛选级别**：关闭（只处理拦截名单）、标准（默认：DMARC 失败、SPF 失败且无有效 DKIM、上游已标记的邮件进入垃圾邮件）、严格（另外拦截未通过 SPF 和 DKIM 验证、显示名称冒充其他地址的邮件）。
+- **拦截名单 / 安全发件人**：可以是完整地址，也可以是整个域名。拦截名单优先级最高；安全发件人永远不会进入垃圾邮件。
+- **信任我发过邮件的联系人**：给对方发过邮件后，对方的来信不会被误判。
+- **一键操作**：阅读邮件时可标记为垃圾邮件、标记并拦截发件人、报告钓鱼；在垃圾邮件中可一键「不是垃圾邮件」移回收件箱，或同时信任发件人。列表批量操作同样支持。
+- **安全阅读**：垃圾邮件中的链接和外部图片默认禁用；每封来信显示 SPF / DKIM / DMARC 结果，未通过验证或显示名称冒充其他地址时会有提醒。
+- **自动清理**：超过设定天数（默认 30 天）的垃圾邮件每天自动移到垃圾箱，依赖 `wrangler.toml` 里的 `[triggers] crons`。
+
+升级已有部署时，先执行 `npm run db:migrate:remote` 应用 `0002_junk_security.sql`。
+
+### 5.5 安全说明
+
+- 外部 HTML 邮件先用 DOMPurify 清洗，再放进不允许脚本的沙盒 iframe（附带 CSP），邮件中的脚本不会执行。
+- 附件和云盘文件下载带 `Content-Security-Policy: sandbox` 和 `X-Content-Type-Options: nosniff`，HTML / SVG 附件不能在本域执行脚本。
+- 文件下载通过带鉴权头的请求获取 Blob，Token 不会出现在 URL 里。
+- 密码使用 PBKDF2-SHA256（10 万次迭代），API Key 只存 SHA-256 哈希。
+
+---
+
+## 6. API 接口
+
+所有接口前缀 `/api`，返回 JSON，错误格式为 `{"error": "..."}`。
+
+鉴权方式任选其一：
+
+```text
+Authorization: Bearer <JWT>          # 网页登录后获得
+Authorization: Bearer cm_xxxxxxxx    # API Key
+X-API-Key: cm_xxxxxxxx               # API Key
+```
+
+API Key 在「设置 → API Key」创建，完整值只显示一次。
+
+### 6.1 认证
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/auth/login` | `{email, password}` → `{token, user}` |
+| POST | `/auth/register` | 固定返回 `403`（无公开注册） |
+| GET | `/auth/me` | 当前用户与可用发件地址 |
+| POST | `/auth/password` | `{oldPassword, newPassword}` |
+| PATCH | `/auth/profile` | `{name?, default_from?}` |
+
+### 6.2 邮件与线程
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/threads?folder=inbox&mailbox=all&q=&unread=1&page=1&pageSize=50` | `folder`：`inbox` `sent` `starred` `archive` `spam` `trash` `all` |
+| GET | `/threads/counts?mailbox=` | 未读数、垃圾邮件未读数、草稿数 |
+| GET | `/threads/:id` | 线程详情与全部邮件（默认标记已读，`?markRead=0` 不标记） |
+| PATCH | `/threads/:id` | `{is_starred?, is_archived?, is_trashed?, read?, labels?, ai_is_spam?, block_sender?, trust_sender?}` |
+| POST | `/threads/batch` | `{ids, action, block_sender?, trust_sender?}`，`action`：`read` `unread` `star` `unstar` `archive` `unarchive` `trash` `restore` `spam` `notspam` `phishing` `delete` |
+| POST | `/threads/empty-spam?mailbox=` | 把垃圾邮件全部移到垃圾箱 |
+| DELETE | `/threads/:id` | 彻底删除（只能删除垃圾箱中的线程） |
+| GET | `/messages/:id/raw` | 下载原始 `.eml` |
+| GET | `/attachments/:id` | 下载附件（`?inline=1` 内联） |
+
+### 6.3 发信与草稿
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/send` 或 `/compose/send` | 发送邮件 |
+| POST | `/compose/upload` | `multipart/form-data`，字段 `file`，返回附件 `key` |
+| GET | `/compose/drafts` | 草稿列表 |
+| GET | `/compose/drafts/:id` | 草稿详情 |
+| POST | `/compose/drafts` | 新建或更新草稿（带 `draftId` 时更新） |
+| DELETE | `/compose/drafts/:id` | 删除草稿 |
+
+发信请求体：
+
+```json
+{
+  "from": "admin@msfts.org",
+  "to": "Alice <alice@example.com>, bob@example.com",
+  "cc": [],
+  "bcc": [],
+  "subject": "周报",
+  "mode": "markdown",
+  "body": "# 本周进展\n- 完成收信模块",
+  "attachments": [{ "key": "uploads/usr_xxx/abc/report.pdf", "filename": "report.pdf" }],
+  "replyToMessageId": null
+}
+```
+
+`to` / `cc` / `bcc` 可以是逗号分隔的字符串，也可以是 `[{name, address}]` 数组。`mode` 为 `plain` 时 `body` 原样作为纯文本发送。附件 `key` 可以是 `/compose/upload` 返回的上传文件、云盘文件（`drive/<userId>/...`）或可访问邮件的附件。
+
+示例：
+
+```bash
+curl -X POST https://mail.msfts.org/api/send -H "X-API-Key: cm_xxx" -H "Content-Type: application/json" -d '{"from":"admin@msfts.org","to":"someone@example.com","subject":"Hello","mode":"plain","body":"原样内容\n第二行"}'
+```
+
+### 6.4 R2 云盘
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/files?path=docs/` | 列出文件夹和文件 |
+| GET | `/files/usage` | 已用空间 |
+| POST | `/files/upload` | `multipart/form-data`：`path`、`file`（可多个） |
+| POST | `/files/folder` | `{path}` |
+| POST | `/files/rename` | `{path, name}` |
+| GET | `/files/download?path=docs/a.pdf` | 下载（`&inline=1` 内联） |
+| DELETE | `/files?path=docs/a.pdf` | 删除文件；路径以 `/` 结尾时删除整个文件夹 |
+| POST | `/files/save-attachment` | `{attachmentId, path?}` 把邮件附件存到云盘 |
+
+### 6.5 AI
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| POST | `/ai/summarize` | `{threadId, configId?}` → 摘要、行动项、分类、重要度、是否垃圾 |
+| POST | `/ai/batch-summarize` | `{threadIds}`（最多 10 个） |
+| POST | `/ai/reply` | `{threadId, tone, instructions?, mode}` → 回复草稿 |
+| POST | `/ai/rewrite` | `{text, action, mode}`，`action`：`polish` `expand` `fix` `shorten` `formal` `friendly` `translate_en` `translate_zh` |
+
+### 6.6 通讯录与设置
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET / POST / PATCH / DELETE | `/contacts`、`/contacts/:id` | 通讯录 |
+| GET / POST / PATCH / DELETE | `/settings/signatures` | 签名 |
+| GET / POST / PATCH / DELETE | `/settings/ai-configs` | AI 渠道 |
+| POST | `/settings/ai-configs/test` | `{id}` / `{env: true}` / 临时配置，测试连接 |
+| GET / POST / DELETE | `/settings/api-keys` | API Key |
+| GET / POST / PATCH / DELETE | `/settings/domains` | 域名（写操作需管理员） |
+| POST | `/settings/domains/:id/check` | DNS 检测（管理员） |
+| GET / POST / PATCH / DELETE | `/settings/mailboxes` | 邮箱与别名（写操作需管理员） |
+| GET / POST / PATCH / DELETE | `/settings/users` | 用户（管理员） |
+| GET / PATCH | `/settings/junk` | 垃圾邮件筛选设置与拦截 / 安全名单 |
+| POST / DELETE | `/settings/sender-rules` | 添加 `{kind: 'block'|'safe', pattern}` / 删除名单条目 |
+| GET | `/health` | 健康检查（无需鉴权） |
+
+---
+
+## 常见问题
+
+**收不到邮件**：确认 Email Routing 已启用、Catch-all 或地址规则指向 `cloud-mail` Worker；在 Worker 的 Observability 日志里查看 `email` 事件。收件地址没有对应邮箱时，按 `UNKNOWN_RECIPIENT_POLICY` 投递给管理员或退信。
+
+**发信报 `RESEND_API_KEY 未配置`**：执行 `npx wrangler secret put RESEND_API_KEY`。报 `domain is not verified` 时，回到 Resend 检查域名状态。
+
+**页面提示数据库尚未初始化**：执行 `npm run db:migrate:remote`（本地为 `:local`）。
+
+**忘记管理员密码**：`npm run admin:init:remote -- --password '新密码'`。
+
+**更换了 `ENCRYPTION_KEY`**：已保存的 AI Key 无法解密，到「设置 → AI 助手」重新填写即可。

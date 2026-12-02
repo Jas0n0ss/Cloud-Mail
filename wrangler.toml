@@ -1,0 +1,69 @@
+# ============================================================
+# Cloud-Mail · Cloudflare Workers 配置
+# 文档：DEPLOY.md
+# ============================================================
+name = "cloud-mail"
+main = "worker/src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# 访问地址：https://mail.msfts.org（Workers 自定义域名）
+# 关闭 *.workers.dev 默认地址，只通过 mail.msfts.org 访问
+workers_dev = false
+routes = [
+  { pattern = "mail.msfts.org", custom_domain = true }
+]
+
+# ---------- 前端静态资源（Workers Assets） ----------
+# /api/* 由 Worker 处理，其余路径由 SPA 静态资源响应
+[assets]
+directory = "./web/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*"]
+
+# ---------- 非敏感环境变量 ----------
+# 敏感值（JWT_SECRET / ENCRYPTION_KEY / RESEND_API_KEY / AI_API_KEY / ADMIN_PASSWORD）
+# 请使用 `wrangler secret put <NAME>` 设置，本地开发写入 .dev.vars
+[vars]
+APP_NAME = "Cloud-Mail"
+MAIL_DOMAINS = "msfts.org"
+DEFAULT_FROM_NAME = "Cloud-Mail"
+ADMIN_EMAIL = "admin@msfts.org"
+SEND_PROVIDER = "resend"
+ARCHIVE_SENT_TO_R2 = "true"
+AI_PROVIDER = "openai"
+AI_BASE_URL = "https://api.openai.com/v1"
+AI_MODEL = ""                 # 留空 = 自动使用最新可用模型
+AI_AUTO_CLASSIFY = "false"
+JWT_EXPIRES_HOURS = "168"
+# 未匹配到邮箱的来信：reject（退信）/ admin（投递给管理员邮箱）
+UNKNOWN_RECIPIENT_POLICY = "admin"
+
+# ---------- D1 数据库 ----------
+# 执行 `wrangler d1 create cloud-mail-db` 后，把输出的 database_id 填到下面
+[[d1_databases]]
+binding = "DB"
+database_name = "cloud-mail-db"
+database_id = "23450e94-67fe-42c3-af58-bdc57db764cc"
+migrations_dir = "migrations"
+
+# ---------- R2 存储桶 ----------
+# 执行 `wrangler r2 bucket create cloud-mail-storage`
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "cloud-mail-storage"
+
+# ---------- Email Routing ----------
+# Worker 已导出 email(message, env, ctx) 处理器，无需在此声明。
+# 在 Cloudflare 控制台：msfts.org → Email → Email Routing →
+#   Routing rules → Catch-all address → Action: Send to a Worker → 选择 cloud-mail
+# 也可以为单个地址（如 admin@msfts.org）配置 "Send to a Worker" 规则。
+
+[observability]
+enabled = true
+
+# ---------- 定时任务 ----------
+# 每天 03:00 UTC：把超过保留天数的垃圾邮件移到垃圾箱（天数在「设置 → 垃圾邮件与安全」中配置）
+[triggers]
+crons = ["0 3 * * *"]

@@ -1,0 +1,83 @@
+import type { Context, MiddlewareHandler } from 'hono';
+import type { AppEnv, AuthUser, Env } from '../env';
+import { sha256Hex, verifyJWT } from './crypto';
+import { now } from './util';
+
+export function jwtSecret(env: Env): string {
+  const s = env.JWT_SECRET;
+  if (!s || s.length < 16) throw new HttpError(500, 'JWT_SECRET 未配置或过短（至少 16 位），请执行 wrangler secret put JWT_SECRET');
+  return s;
+}
+
+export function encryptionSecret(env: Env): string {
+  return env.ENCRYPTION_KEY || jwtSecret(env);
+}
+
+export class HttpError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+interface UserRow {
+  id: string;
+  email: string;
+  name: string;
+  role: 'admin' | 'member';
+  default_from: string | null;
+  is_active: number;
+  token_version: number;
+}
+
+/** 支持三种凭据：Authorization: Bearer <JWT> / Authorization: Bearer cm_xxx / X-API-Key: cm_xxx */
+export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const header = c.req.header('Authorization') || '';
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const apiKey = c.req.header('X-API-Key') || (bearer.startsWith('cm_') ? bearer : '');
+
+  let user: AuthUser | null = null;
+  if (apiKey) {
+    user = await authByApiKey(c.env, apiKey);
+  } else if (bearer) {
+    user = await authByJwt(c.env, bearer);
+  }
+  if (!user) return c.json({ error: '未登录或凭据无效' }, 401);
+  c.set('user', user);
+  await next();
+};
+
+export const requireAdmin: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.get('user')?.role !== 'admin') return c.json({ error: '需要管理员权限' }, 403);
+  await next();
+};
+
+async function authByJwt(env: Env, token: string): Promise<AuthUser | null> {
+  const payload = await verifyJWT(token, jwtSecret(env));
+  if (!payload) return null;
+  const u = await env.DB.prepare('SELECT id, email, name, role, default_from, is_active, token_version FROM users WHERE id = ?')
+    .bind(payload.sub)
+    .first<UserRow>();
+  if (!u || !u.is_active || u.token_version !== payload.tv) return null;
+  return { id: u.id, email: u.email, name: u.name, role: u.role, default_from: u.default_from, via: 'jwt' };
+}
+
+async function authByApiKey(env: Env, key: string): Promise<AuthUser | null> {
+  const hash = await sha256Hex(key);
+  const row = await env.DB.prepare(
+    `SELECT k.id AS key_id, k.expires_at, k.revoked_at, u.id, u.email, u.name, u.role, u.default_from, u.is_active, u.token_version
+     FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?`,
+  )
+    .bind(hash)
+    .first<UserRow & { key_id: string; expires_at: number | null; revoked_at: number | null }>();
+  if (!row || row.revoked_at || !row.is_active) return null;
+  if (row.expires_at && row.expires_at < now()) return null;
+  await env.DB.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').bind(now(), row.key_id).run();
+  return { id: row.id, email: row.email, name: row.name, role: row.role, default_from: row.default_from, via: 'api_key' };
+}
+
+export function currentUser(c: Context<AppEnv>): AuthUser {
+  return c.get('user');
+}

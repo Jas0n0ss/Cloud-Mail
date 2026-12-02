@@ -1,0 +1,1446 @@
+import {
+  AtSign,
+  Bot,
+  CheckCircle2,
+  Copy,
+  Globe,
+  KeyRound,
+  Monitor,
+  Moon,
+  Palette,
+  PenSquare,
+  Plus,
+  RefreshCw,
+  ShieldBan,
+  ShieldCheck,
+  Sun,
+  Trash2,
+  Upload,
+  Users,
+  XCircle,
+  Zap,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Empty, Field, Modal, Segmented, Spinner, Switch, useAsync, useToast } from '../components/ui';
+import { api } from '../lib/api';
+import { formatTime } from '../lib/format';
+import { navigate } from '../lib/router';
+import { useApp } from '../lib/store';
+import { useTheme } from '../lib/theme';
+import { setWallpaper, uploadWallpaper, useWallpaper, WALLPAPERS } from '../lib/wallpaper';
+
+const TABS = [
+  { id: 'general', label: '通用', icon: <Palette size={15} /> },
+  { id: 'ai', label: 'AI 助手', icon: <Bot size={15} /> },
+  { id: 'signatures', label: '签名', icon: <PenSquare size={15} /> },
+  { id: 'junk', label: '垃圾邮件与安全', icon: <ShieldCheck size={15} /> },
+  { id: 'domains', label: '域名', icon: <Globe size={15} />, admin: true },
+  { id: 'mailboxes', label: '邮箱与别名', icon: <AtSign size={15} />, admin: true },
+  { id: 'users', label: '用户', icon: <Users size={15} />, admin: true },
+  { id: 'apikeys', label: 'API Key', icon: <KeyRound size={15} /> },
+];
+
+export default function Settings({ tab }: { tab: string }) {
+  const { user } = useApp();
+  const tabs = TABS.filter((t) => !t.admin || user?.role === 'admin');
+  const current = tabs.find((t) => t.id === tab) ? tab : 'general';
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <header className="glass hairline-b px-6 pb-0 pt-3.5 pl-12 md:pl-6">
+        <h2 className="t-title mb-2.5">设置</h2>
+        <nav className="scroll -mb-px flex gap-1 overflow-x-auto" role="tablist">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={current === t.id}
+              className={`flex h-9 flex-none items-center gap-1.5 border-b-2 px-3 text-[13px] font-medium ${current === t.id ? 'border-accent text-accent' : 'border-transparent text-fg-2 hover:text-fg'}`}
+              onClick={() => navigate(`settings/${t.id}`)}
+            >
+              {t.icon}
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+      <div className="scroll min-h-0 flex-1">
+        <div className="mx-auto max-w-[880px] px-4 py-6 md:px-8">
+          {current === 'general' && <General />}
+          {current === 'ai' && <AISettings />}
+          {current === 'signatures' && <Signatures />}
+          {current === 'junk' && <JunkSettings />}
+          {current === 'domains' && <Domains />}
+          {current === 'mailboxes' && <Mailboxes />}
+          {current === 'users' && <UsersAdmin />}
+          {current === 'apikeys' && <ApiKeys />}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Group({ title, desc, children, action }: { title: string; desc?: ReactNode; children: ReactNode; action?: ReactNode }) {
+  return (
+    <section className="mb-7">
+      <div className="mb-2.5 flex items-end justify-between gap-3 px-1">
+        <div>
+          <h3 className="t-headline">{title}</h3>
+          {desc && <p className="t-footnote mt-0.5 text-fg-2">{desc}</p>}
+        </div>
+        {action}
+      </div>
+      <div className="card rounded-2xl">{children}</div>
+    </section>
+  );
+}
+
+function Row({ label, hint, children, first }: { label: ReactNode; hint?: ReactNode; children?: ReactNode; first?: boolean }) {
+  return (
+    <div className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'hairline-t'}`}>
+      <div className="min-w-0 flex-1">
+        <div className="text-[13.5px]">{label}</div>
+        {hint && <div className="t-footnote mt-0.5 text-fg-2">{hint}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// ======================= 背景壁纸 =======================
+function WallpaperPicker() {
+  const toast = useToast();
+  const wp = useWallpaper();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [dim, setDim] = useState(wp.dim);
+  useEffect(() => setDim(wp.dim), [wp.dim]);
+
+  async function pick(id: string) {
+    try {
+      await setWallpaper({ id });
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+  async function upload(f: File | undefined) {
+    if (!f) return;
+    if (!f.type.startsWith('image/')) return toast('请选择图片文件', 'error');
+    if (f.size > 8 * 1024 * 1024) return toast('图片不能超过 8MB', 'error');
+    setUploading(true);
+    try {
+      await uploadWallpaper(f);
+      toast('已设为背景壁纸', 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  }
+
+  const tile = (active: boolean) =>
+    `group relative aspect-[16/10] overflow-hidden rounded-xl border-2 transition ${active ? 'border-accent shadow-[0_0_0_3px_var(--accent-soft)]' : 'border-transparent hover:border-line-strong'}`;
+
+  return (
+    <Group title="背景壁纸" desc="为邮件界面选择背景，侧边栏、列表和邮件卡片会以毛玻璃效果透出壁纸。选择会同步到你的所有设备">
+      <div className="grid grid-cols-3 gap-3 p-4 sm:grid-cols-4 lg:grid-cols-6">
+        <button className={tile(wp.id === 'none')} onClick={() => pick('none')} title="无壁纸">
+          <div className="flex h-full w-full items-center justify-center bg-surface-2 text-[12px] text-fg-2">无</div>
+        </button>
+        {WALLPAPERS.map((w) => (
+          <button key={w.id} className={tile(wp.id === w.id)} onClick={() => pick(w.id)} title={w.name}>
+            <div className="h-full w-full" style={{ background: w.css }} />
+            <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/55 to-transparent px-2 pb-1 pt-3 text-left text-[11px] font-medium text-white">{w.name}</span>
+          </button>
+        ))}
+        <button className={tile(wp.id === 'custom')} onClick={() => fileRef.current?.click()} title="上传本地图片" disabled={uploading}>
+          {wp.id === 'custom' && wp.customUrl ? (
+            <div className="h-full w-full" style={{ background: `url("${wp.customUrl}") center / cover` }} />
+          ) : (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-1 bg-surface-2 text-[12px] text-fg-2">
+              {uploading ? <Spinner size={16} /> : <Upload size={16} />}
+              本地上传
+            </div>
+          )}
+          {wp.id === 'custom' && (
+            <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/55 to-transparent px-2 pb-1 pt-3 text-left text-[11px] font-medium text-white">
+              {uploading ? '上传中…' : '自定义 · 点击更换'}
+            </span>
+          )}
+        </button>
+        <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" className="hidden" onChange={(e) => upload(e.target.files?.[0])} />
+      </div>
+      {wp.id !== 'none' && (
+        <Row label={`背景遮罩：${dim}%`} hint="壁纸颜色较艳或文字不够清晰时，调高遮罩（深色模式压暗，浅色模式提亮）">
+          <input
+            type="range"
+            min={0}
+            max={80}
+            step={5}
+            value={dim}
+            onChange={(e) => setDim(Number(e.target.value))}
+            onPointerUp={() => setWallpaper({ dim }).catch((e) => toast(e.message, 'error'))}
+            onKeyUp={() => setWallpaper({ dim }).catch((e) => toast(e.message, 'error'))}
+            className="w-40 accent-[var(--accent)]"
+          />
+        </Row>
+      )}
+    </Group>
+  );
+}
+
+// ======================= 垃圾邮件与安全 =======================
+interface SenderRule {
+  id: string;
+  pattern: string;
+  created_at: number;
+}
+interface JunkConf {
+  level: 'off' | 'standard' | 'strict';
+  trustContacts: boolean;
+  purgeDays: number;
+}
+
+const JUNK_LEVELS: Record<JunkConf['level'], string> = {
+  off: '不自动过滤，只有拦截名单中的发件人会进入垃圾邮件',
+  standard: '发件人验证失败（DMARC / SPF 未通过）或上游已标记的邮件进入垃圾邮件',
+  strict: '在「标准」基础上，未通过 SPF 和 DKIM 验证、或显示名称冒充其他地址的邮件也进入垃圾邮件',
+};
+
+function JunkSettings() {
+  const toast = useToast();
+  const { data, reload } = useAsync(() => api.get<{ settings: JunkConf; blocked: SenderRule[]; safe: SenderRule[] }>('/settings/junk'), []);
+  const [conf, setConf] = useState<JunkConf | null>(null);
+  useEffect(() => {
+    if (data) setConf(data.settings);
+  }, [data]);
+
+  async function save(patch: Partial<JunkConf>) {
+    if (!conf) return;
+    const next = { ...conf, ...patch };
+    setConf(next);
+    try {
+      await api.patch('/settings/junk', patch);
+      toast('已保存', 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+      setConf(conf);
+    }
+  }
+
+  if (!data || !conf)
+    return (
+      <div className="flex justify-center p-8">
+        <Spinner />
+      </div>
+    );
+
+  return (
+    <>
+      <Group title="垃圾邮件筛选" desc="收信时自动检查发件人验证（SPF / DKIM / DMARC）和名单，可疑邮件直接进入「垃圾邮件」文件夹，不会出现在收件箱">
+        <Row first label="筛选级别" hint={JUNK_LEVELS[conf.level]}>
+          <Segmented
+            value={conf.level}
+            onChange={(v) => v !== conf.level && save({ level: v })}
+            options={[
+              { value: 'off', label: '关闭' },
+              { value: 'standard', label: '标准' },
+              { value: 'strict', label: '严格' },
+            ]}
+          />
+        </Row>
+        <Row label="信任我发过邮件的联系人" hint="给对方发过邮件后，对方的来信不会被判为垃圾邮件（拦截名单除外）">
+          <Switch on={conf.trustContacts} onChange={(v) => save({ trustContacts: v })} />
+        </Row>
+        <Row label="自动清理垃圾邮件" hint="超过指定天数的垃圾邮件每天自动移到垃圾箱，仍可在垃圾箱中恢复">
+          <select className="input !h-8 !w-auto" value={conf.purgeDays} onChange={(e) => save({ purgeDays: Number(e.target.value) })}>
+            {[0, 7, 14, 30, 60, 90].map((d) => (
+              <option key={d} value={d}>
+                {d ? `${d} 天后` : '从不'}
+              </option>
+            ))}
+          </select>
+        </Row>
+      </Group>
+
+      <RuleList
+        kind="block"
+        title="拦截的发件人和域名"
+        desc="来自这些地址或域名的邮件会直接进入垃圾邮件。在邮件里点「垃圾邮件 → 拦截发件人」也会添加到这里"
+        rules={data.blocked}
+        onChange={reload}
+      />
+      <RuleList
+        kind="safe"
+        title="安全发件人和域名"
+        desc="来自这些地址或域名的邮件永远不会被判为垃圾邮件。在垃圾邮件里点「不是垃圾邮件并信任发件人」也会添加到这里"
+        rules={data.safe}
+        onChange={reload}
+      />
+
+      <Group title="安全保护" desc="以下保护始终开启">
+        <Row first label="垃圾邮件中禁用链接和图片" hint="防止钓鱼链接与追踪像素；确认安全后可在邮件中一键显示" />
+        <Row label="发件人验证标识" hint="每封来信显示 SPF / DKIM / DMARC 结果，未通过验证的邮件会有红色警告" />
+        <Row label="仿冒发件人提醒" hint="显示名称里含有与实际发件地址不同的邮箱时给出提醒" />
+        <Row label="邮件沙盒渲染" hint="HTML 邮件在无脚本的沙盒中显示，脚本、表单、内嵌框架一律清除" />
+      </Group>
+    </>
+  );
+}
+
+function RuleList({ kind, title, desc, rules, onChange }: { kind: 'block' | 'safe'; title: string; desc: string; rules: SenderRule[]; onChange: () => void }) {
+  const toast = useToast();
+  const [value, setValue] = useState('');
+  async function add() {
+    if (!value.trim()) return;
+    try {
+      const r = await api.post<{ pattern: string }>('/settings/sender-rules', { kind, pattern: value });
+      toast(`已添加 ${r.pattern}`, 'success');
+      setValue('');
+      onChange();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+  return (
+    <Group title={title} desc={desc}>
+      <div className="flex gap-2 p-3">
+        <input
+          className="input !h-8 flex-1"
+          placeholder="user@example.com 或 example.com"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && add()}
+        />
+        <button className="btn btn-primary !h-8" onClick={add}>
+          <Plus size={14} /> 添加
+        </button>
+      </div>
+      {rules.length === 0 ? (
+        <div className="hairline-t t-footnote px-4 py-3 text-fg-3">暂无</div>
+      ) : (
+        rules.map((r) => (
+          <Row
+            key={r.id}
+            label={
+              <span className="flex items-center gap-2 font-mono text-[13px]">
+                {kind === 'block' ? <ShieldBan size={14} className="text-danger" /> : <ShieldCheck size={14} className="text-success" />}
+                {r.pattern.startsWith('@') ? `${r.pattern.slice(1)}（整个域名）` : r.pattern}
+              </span>
+            }
+            hint={`添加于 ${formatTime(r.created_at)}`}
+          >
+            <button
+              className="icon-btn"
+              aria-label="移除"
+              onClick={async () => {
+                await api.del(`/settings/sender-rules/${r.id}`).catch((e) => toast(e.message, 'error'));
+                onChange();
+              }}
+            >
+              <Trash2 size={14} />
+            </button>
+          </Row>
+        ))
+      )}
+    </Group>
+  );
+}
+
+function Status({ ok }: { ok: boolean }) {
+  return ok ? <CheckCircle2 size={15} className="text-success" /> : <XCircle size={15} className="text-fg-3" />;
+}
+
+// ======================= 通用 =======================
+function General() {
+  const { user, mailboxes, refreshMe } = useApp();
+  const { pref, setPref } = useTheme();
+  const toast = useToast();
+  const [name, setName] = useState(user?.name || '');
+  const [defFrom, setDefFrom] = useState(user?.default_from || '');
+  const [pw, setPw] = useState({ old: '', next: '', confirm: '' });
+  const [darkAdapt, setDarkAdapt] = useState(() => localStorage.getItem('cm.darkAdapt') !== 'off');
+  const [composeMode, setComposeMode] = useState<'markdown' | 'plain'>(() => (localStorage.getItem('cm.composeMode') === 'plain' ? 'plain' : 'markdown'));
+
+  async function saveProfile() {
+    try {
+      await api.patch('/auth/profile', { name, default_from: defFrom });
+      await refreshMe();
+      toast('已保存', 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+  async function changePw() {
+    if (pw.next !== pw.confirm) return toast('两次输入的新密码不一致', 'error');
+    try {
+      await api.post('/auth/password', { oldPassword: pw.old, newPassword: pw.next });
+      toast('密码已更新，请重新登录', 'success');
+      setTimeout(() => window.location.reload(), 1200);
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+
+  return (
+    <>
+      <Group title="外观" desc="遵循 Apple 设计规范的浅色 / 深色外观，可跟随系统自动切换">
+        <Row first label="外观模式">
+          <Segmented
+            value={pref}
+            onChange={setPref}
+            options={[
+              { value: 'light', label: <><Sun size={13} /> 浅色</> },
+              { value: 'dark', label: <><Moon size={13} /> 深色</> },
+              { value: 'system', label: <><Monitor size={13} /> 跟随系统</> },
+            ]}
+          />
+        </Row>
+        <Row label="深色模式下的 HTML 邮件" hint="默认智能适配深色阅读，可在阅读邮件时一键切换为原始配色">
+          <Switch
+            on={darkAdapt}
+            onChange={(v) => {
+              setDarkAdapt(v);
+              localStorage.setItem('cm.darkAdapt', v ? 'on' : 'off');
+              toast(v ? '已开启深色适配' : '已改为显示原始配色', 'success');
+            }}
+          />
+        </Row>
+        <Row label="默认正文模式" hint="Markdown：渲染为 HTML 发送；原样发送：纯文本，不做任何改动">
+          <Segmented
+            value={composeMode}
+            onChange={(v) => {
+              if (v === composeMode) return;
+              setComposeMode(v);
+              localStorage.setItem('cm.composeMode', v);
+              toast('已更新默认正文模式', 'success');
+            }}
+            options={[
+              { value: 'markdown', label: 'Markdown' },
+              { value: 'plain', label: '原样发送' },
+            ]}
+          />
+        </Row>
+      </Group>
+
+      <WallpaperPicker />
+
+      <Group title="个人资料" action={<button className="btn btn-primary !h-7" onClick={saveProfile}>保存</button>}>
+        <div className="p-4 pb-1">
+          <Field label="登录邮箱">
+            <input className="input" value={user?.email || ''} disabled />
+          </Field>
+          <Field label="显示名称">
+            <input className="input" value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field label="默认发件地址">
+            <select className="input" value={defFrom} onChange={(e) => setDefFrom(e.target.value)}>
+              {mailboxes.map((m) => (
+                <option key={m.id} value={m.address}>
+                  {m.address}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      </Group>
+
+      <Group title="修改密码" desc="修改后所有已登录设备需要重新登录">
+        <div className="grid gap-x-3 p-4 pb-1 sm:grid-cols-3">
+          <Field label="当前密码">
+            <input className="input" type="password" autoComplete="current-password" value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} />
+          </Field>
+          <Field label="新密码（至少 8 位）">
+            <input className="input" type="password" autoComplete="new-password" value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} />
+          </Field>
+          <Field label="确认新密码">
+            <input className="input" type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} />
+          </Field>
+        </div>
+        <div className="flex justify-end px-4 pb-4">
+          <button className="btn btn-primary" onClick={changePw} disabled={!pw.old || pw.next.length < 8}>
+            更新密码
+          </button>
+        </div>
+      </Group>
+    </>
+  );
+}
+
+// ======================= AI 助手 =======================
+interface AIConfigRow {
+  id: string;
+  name: string;
+  provider: string;
+  base_url: string;
+  api_key_hint: string;
+  model: string;
+  system_prompt: string;
+  temperature: number;
+  is_enabled: boolean;
+  is_default: boolean;
+  scope: 'personal' | 'global';
+}
+interface ProviderInfo {
+  id: string;
+  baseUrl: string;
+  model: string;
+  label: string;
+}
+
+const AI_EMPTY = { name: '', provider: 'openai', base_url: '', api_key: '', model: '', system_prompt: '', temperature: 0.4, is_enabled: true, is_default: true, scope: 'personal' as 'personal' | 'global' };
+
+function AISettings() {
+  const { user } = useApp();
+  const toast = useToast();
+  const { data, loading, reload } = useAsync(
+    () => api.get<{ configs: AIConfigRow[]; providers: ProviderInfo[]; envDefault: { provider: string; baseUrl: string; model: string; keyHint: string } | null }>('/settings/ai-configs'),
+    [],
+  );
+  const [form, setForm] = useState<(typeof AI_EMPTY & { id?: string }) | null>(null);
+  const [testing, setTesting] = useState<string | null>(null);
+  const [models, setModels] = useState<{ recommended: string[]; all: string[]; error?: string; loading?: boolean } | null>(null);
+  const fetchSeq = useRef(0);
+
+  const providers = data?.providers || [];
+
+  /** 从服务商实时拉取模型列表（编辑已保存渠道时可不填 Key，使用已保存的 Key） */
+  async function fetchModels(f: NonNullable<typeof form>, autoPick: boolean) {
+    if (!f.id && !f.api_key) return setModels(null);
+    if (f.provider === 'openai_compatible' && !f.base_url) return setModels(null);
+    const seq = ++fetchSeq.current;
+    setModels((m) => ({ recommended: m?.recommended || [], all: m?.all || [], loading: true }));
+    try {
+      const body: Record<string, unknown> = { provider: f.provider, base_url: f.base_url, api_key: f.api_key, name: f.name };
+      if (f.id) body.id = f.id;
+      const r = await api.post<{ recommended: string[]; all: string[] }>('/settings/ai-configs/models', body);
+      if (seq !== fetchSeq.current) return;
+      setModels(r);
+      // 手动指定的模型已不在可用列表里时，改回「自动」
+      if (autoPick) setForm((cur) => (cur && cur.model && r.all.length && !r.all.includes(cur.model) ? { ...cur, model: '' } : cur));
+    } catch (e) {
+      if (seq === fetchSeq.current) setModels({ recommended: [], all: [], error: (e as Error).message });
+    }
+  }
+
+  // 打开表单、切换服务商、填写 Key / Base URL 后自动获取
+  useEffect(() => {
+    if (!form) {
+      setModels(null);
+      return;
+    }
+    const t = setTimeout(() => fetchModels(form, true), form.api_key ? 700 : 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form?.id, form?.provider, form?.base_url, form?.api_key, !!form]);
+  const def = (p: string) => providers.find((x) => x.id === p);
+
+  async function test(body: Record<string, unknown>, key: string) {
+    setTesting(key);
+    try {
+      const r = await api.post<{ reply: string; latencyMs: number; model: string; configuredModel: string; fellBack: boolean }>('/settings/ai-configs/test', body);
+      toast(
+        r.fellBack
+          ? `连接成功 · ${r.configuredModel} 已不可用，已自动改用最新的 ${r.model} · ${r.latencyMs}ms`
+          : `连接成功 · ${r.configuredModel ? '' : '自动选择 '}${r.model} · ${r.latencyMs}ms`,
+        'success',
+      );
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setTesting(null);
+    }
+  }
+
+  async function save() {
+    if (!form) return;
+    const body: Record<string, unknown> = { ...form };
+    if (form.id && !form.api_key) delete body.api_key;
+    try {
+      if (form.id) await api.patch(`/settings/ai-configs/${form.id}`, body);
+      else await api.post('/settings/ai-configs', body);
+      toast('AI 渠道已保存', 'success');
+      setForm(null);
+      reload();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+
+  return (
+    <>
+      <Group
+        title="AI 渠道"
+        desc="支持 OpenAI、Claude (Anthropic)、Gemini、DeepSeek 以及任意 OpenAI Chat Completions 兼容接口。API Key 使用 AES-GCM 加密存储。"
+        action={
+          <button className="btn btn-primary !h-7" onClick={() => setForm({ ...AI_EMPTY, name: def('openai')?.label || '', base_url: def('openai')?.baseUrl || '', model: '' })}>
+            <Plus size={14} /> 添加渠道
+          </button>
+        }
+      >
+        {loading ? (
+          <div className="flex justify-center p-8">
+            <Spinner />
+          </div>
+        ) : (
+          <>
+            {data?.envDefault && (
+              <Row first label={<span className="flex items-center gap-2">环境变量默认渠道 <span className="badge">AI_PROVIDER</span></span>} hint={`${data.envDefault.provider} · ${data.envDefault.model || '自动选择模型'} · ${data.envDefault.baseUrl} · Key ${data.envDefault.keyHint}`}>
+                <button className="btn btn-secondary !h-7" onClick={() => test({ env: true }, 'env')} disabled={testing === 'env'}>
+                  {testing === 'env' ? <Spinner size={13} /> : <Zap size={13} />} 测试
+                </button>
+              </Row>
+            )}
+            {!data?.configs.length && !data?.envDefault && <Empty icon={<Bot size={36} strokeWidth={1.2} />} title="尚未配置 AI 渠道" hint="添加一个渠道，或在部署时设置 AI_API_KEY 等环境变量" />}
+            {data?.configs.map((c, i) => (
+              <Row
+                key={c.id}
+                first={i === 0 && !data.envDefault}
+                label={
+                  <span className="flex flex-wrap items-center gap-2">
+                    {c.name}
+                    {c.is_default && <span className="badge badge-accent">默认</span>}
+                    {c.scope === 'global' && <span className="badge">全局</span>}
+                    {!c.is_enabled && <span className="badge">已停用</span>}
+                  </span>
+                }
+                hint={`${def(c.provider)?.label || c.provider} · ${c.model || '自动选择模型'} · ${c.base_url} · Key ${c.api_key_hint || '未设置'}`}
+              >
+                <div className="flex gap-1">
+                  <button className="btn btn-secondary !h-7" onClick={() => test({ id: c.id }, c.id)} disabled={testing === c.id}>
+                    {testing === c.id ? <Spinner size={13} /> : <Zap size={13} />} 测试
+                  </button>
+                  {(c.scope === 'personal' || user?.role === 'admin') && (
+                    <>
+                      <button className="btn btn-ghost !h-7" onClick={() => setForm({ ...AI_EMPTY, ...c, api_key: '' })}>
+                        编辑
+                      </button>
+                      <button
+                        className="icon-btn"
+                        aria-label="删除"
+                        onClick={async () => {
+                          if (!confirm(`删除 AI 渠道「${c.name}」？`)) return;
+                          await api.del(`/settings/ai-configs/${c.id}`);
+                          reload();
+                        }}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </Row>
+            ))}
+          </>
+        )}
+      </Group>
+
+      <Group title="AI 能力" desc="配置渠道后，以下功能会自动可用">
+        <Row first label="线程摘要与行动项" hint="阅读邮件时点击「AI 摘要」，生成摘要、To-Do、分类、重要度与垃圾邮件判断" />
+        <Row label="智能回复草稿" hint="在快捷回复中选择语气（简洁 / 专业 / 友好 / 正式），一键起草并可填入写信台" />
+        <Row label="润色 / 扩写 / 纠错 / 翻译" hint="写信台工具栏「AI」菜单，支持撤销" />
+        <Row label="收件箱智能整理" hint="列表顶部 ✨ 按钮批量生成摘要与分类；设置 AI_AUTO_CLASSIFY=true 可在收信时自动处理" />
+      </Group>
+
+      <Modal
+        open={!!form}
+        onClose={() => setForm(null)}
+        title={form?.id ? '编辑 AI 渠道' : '添加 AI 渠道'}
+        width={560}
+        footer={
+          <>
+            <button
+              className="btn btn-secondary mr-auto"
+              onClick={() => form && test(form.id && !form.api_key ? { id: form.id } : { ...form }, 'form')}
+              disabled={testing === 'form'}
+            >
+              {testing === 'form' ? <Spinner size={13} /> : <Zap size={13} />} 测试连接
+            </button>
+            <button className="btn btn-secondary" onClick={() => setForm(null)}>
+              取消
+            </button>
+            <button className="btn btn-primary" onClick={save}>
+              保存
+            </button>
+          </>
+        }
+      >
+        {form && (
+          <>
+            <Field label="服务商">
+              <select
+                className="input"
+                value={form.provider}
+                onChange={(e) => {
+                  const d = def(e.target.value);
+                  setForm({ ...form, provider: e.target.value, name: d?.label || form.name, base_url: d?.baseUrl || '', model: '' });
+                }}
+              >
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <div className="grid gap-x-3 sm:grid-cols-2">
+              <Field label="名称">
+                <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </Field>
+              <Field label="模型">
+                <input
+                  className="input"
+                  list="ai-model-options"
+                  value={form.model}
+                  placeholder="自动（始终使用最新可用模型）"
+                  onChange={(e) => setForm({ ...form, model: e.target.value })}
+                />
+                <datalist id="ai-model-options">
+                  {models?.all.map((m) => <option key={m} value={m} />)}
+                </datalist>
+              </Field>
+            </div>
+            <div className="-mt-1 mb-3 rounded-[10px] bg-[var(--surface-2)] px-3 py-2.5 text-[12px]">
+              <div className="mb-1.5 flex items-center gap-2 text-[var(--fg-2)]">
+                <span>默认「自动」：调用时实时获取并使用最新可用模型，模型下线会自动切换。也可以固定一个：</span>
+                <button className="icon-btn !h-6 !w-6 ml-auto" aria-label="重新获取模型" onClick={() => fetchModels(form, false)} disabled={models?.loading}>
+                  {models?.loading ? <Spinner size={12} /> : <RefreshCw size={12} />}
+                </button>
+              </div>
+              {!models && <div className="text-[var(--fg-3)]">{form.id ? '正在读取…' : '填写 API Key 后自动获取'}</div>}
+              {models?.error && <div className="text-[var(--danger)]">{models.error}</div>}
+              {models && !models.error && !models.loading && !models.recommended.length && <div className="text-[var(--fg-3)]">没有获取到可用的对话模型，请手动填写</div>}
+              {!!models?.recommended.length && (
+                <div className="flex flex-wrap gap-1.5">
+                  <button className={`badge cursor-pointer !px-2.5 !py-1 ${!form.model ? 'badge-accent' : ''}`} onClick={() => setForm({ ...form, model: '' })}>
+                    自动（推荐）
+                  </button>
+                  {models.recommended.map((m) => (
+                    <button
+                      key={m}
+                      className={`badge cursor-pointer !px-2.5 !py-1 font-mono ${form.model === m ? 'badge-accent' : ''}`}
+                      onClick={() => setForm({ ...form, model: m })}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {!!models?.all.length && form.model && !models.all.includes(form.model) && (
+                <div className="mt-1.5 text-[var(--amber)]">「{form.model}」不在该渠道的可用列表中，调用时会自动换成最新可用模型</div>
+              )}
+              {!!models?.all.length && <div className="mt-1.5 text-[var(--fg-3)]">共 {models.all.length} 个可用模型，模型输入框可下拉选择全部</div>}
+            </div>
+            <Field label="Base URL" hint={form.provider === 'openai_compatible' ? '填写兼容接口地址，例如 https://api.example.com/v1（会请求 /chat/completions）' : '留空使用官方默认地址'}>
+              <input className="input" value={form.base_url} placeholder={def(form.provider)?.baseUrl} onChange={(e) => setForm({ ...form, base_url: e.target.value })} />
+            </Field>
+            <Field label="API Key" hint={form.id ? '留空表示保持原 Key 不变' : '加密存储，界面仅显示脱敏后的值'}>
+              <input className="input font-mono" type="password" autoComplete="off" value={form.api_key} onChange={(e) => setForm({ ...form, api_key: e.target.value })} />
+            </Field>
+            <Field label="系统提示词（可选）" hint="会附加在每次 AI 请求之前，例如署名、公司背景、写作偏好">
+              <textarea className="input" rows={3} value={form.system_prompt} onChange={(e) => setForm({ ...form, system_prompt: e.target.value })} />
+            </Field>
+            <Field label={`温度：${form.temperature.toFixed(1)}`}>
+              <input type="range" min={0} max={1.5} step={0.1} value={form.temperature} onChange={(e) => setForm({ ...form, temperature: parseFloat(e.target.value) })} className="w-full accent-[var(--accent)]" />
+            </Field>
+            <div className="flex flex-wrap gap-5">
+              <label className="flex items-center gap-2 text-[13px]">
+                <Switch on={form.is_enabled} onChange={(v) => setForm({ ...form, is_enabled: v })} /> 启用
+              </label>
+              <label className="flex items-center gap-2 text-[13px]">
+                <Switch on={form.is_default} onChange={(v) => setForm({ ...form, is_default: v })} /> 设为默认
+              </label>
+              {user?.role === 'admin' && (
+                <label className="flex items-center gap-2 text-[13px]">
+                  <Switch on={form.scope === 'global'} onChange={(v) => setForm({ ...form, scope: v ? 'global' : 'personal' })} /> 全局渠道（所有成员可用）
+                </label>
+              )}
+            </div>
+          </>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+// ======================= 签名 =======================
+interface SignatureRow {
+  id: string;
+  name: string;
+  html: string;
+  mailbox_id: string | null;
+  is_default: number;
+}
+
+function Signatures() {
+  const { mailboxes } = useApp();
+  const toast = useToast();
+  const { data, reload } = useAsync(() => api.get<{ signatures: SignatureRow[] }>('/settings/signatures'), []);
+  const [form, setForm] = useState<{ id?: string; name: string; html: string; mailbox_id: string; is_default: boolean } | null>(null);
+
+  async function save() {
+    if (!form) return;
+    try {
+      if (form.id) await api.patch(`/settings/signatures/${form.id}`, form);
+      else await api.post('/settings/signatures', form);
+      setForm(null);
+      reload();
+      toast('签名已保存', 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+
+  return (
+    <>
+      <Group
+        title="我的签名"
+        desc="签名可在写信台一键插入：Markdown 模式插入 HTML 片段，原样模式插入其纯文本"
+        action={
+          <button className="btn btn-primary !h-7" onClick={() => setForm({ name: '默认签名', html: '<p>此致<br><strong>Cloud-Mail</strong></p>', mailbox_id: '', is_default: true })}>
+            <Plus size={14} /> 新建签名
+          </button>
+        }
+      >
+        {!data ? (
+          <div className="flex justify-center p-8">
+            <Spinner />
+          </div>
+        ) : !data.signatures.length ? (
+          <Empty title="还没有签名" />
+        ) : (
+          data.signatures.map((s, i) => (
+            <Row key={s.id} first={i === 0} label={<span className="flex items-center gap-2">{s.name}{!!s.is_default && <span className="badge badge-accent">默认</span>}</span>} hint={mailboxes.find((m) => m.id === s.mailbox_id)?.address || '适用于所有发件地址'}>
+              <button className="btn btn-ghost !h-7" onClick={() => setForm({ id: s.id, name: s.name, html: s.html, mailbox_id: s.mailbox_id || '', is_default: !!s.is_default })}>
+                编辑
+              </button>
+              <button
+                className="icon-btn"
+                aria-label="删除"
+                onClick={async () => {
+                  if (!confirm(`删除签名「${s.name}」？`)) return;
+                  await api.del(`/settings/signatures/${s.id}`);
+                  reload();
+                }}
+              >
+                <Trash2 size={14} />
+              </button>
+            </Row>
+          ))
+        )}
+      </Group>
+      <Modal
+        open={!!form}
+        onClose={() => setForm(null)}
+        title={form?.id ? '编辑签名' : '新建签名'}
+        width={640}
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setForm(null)}>
+              取消
+            </button>
+            <button className="btn btn-primary" onClick={save}>
+              保存
+            </button>
+          </>
+        }
+      >
+        {form && (
+          <>
+            <div className="grid gap-x-3 sm:grid-cols-2">
+              <Field label="名称">
+                <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </Field>
+              <Field label="关联发件地址">
+                <select className="input" value={form.mailbox_id} onChange={(e) => setForm({ ...form, mailbox_id: e.target.value })}>
+                  <option value="">所有地址</option>
+                  {mailboxes.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.address}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <Field label="签名 HTML">
+              <textarea className="input font-mono !text-[12.5px]" rows={6} value={form.html} onChange={(e) => setForm({ ...form, html: e.target.value })} />
+            </Field>
+            <div className="t-footnote mb-1.5 font-medium text-fg-2">预览</div>
+            <iframe title="签名预览" sandbox="" className="mb-3 h-28 w-full rounded-xl border border-line bg-white" srcDoc={`<body style="font-family:-apple-system,sans-serif;font-size:14px;color:#1d1d1f;margin:12px">${form.html}</body>`} />
+            <label className="flex items-center gap-2 text-[13px]">
+              <Switch on={form.is_default} onChange={(v) => setForm({ ...form, is_default: v })} /> 设为默认签名
+            </label>
+          </>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+// ======================= 域名（管理员） =======================
+interface DomainRow {
+  id: string;
+  name: string;
+  is_active: number;
+  dns_mx_ok: number;
+  dns_spf_ok: number;
+  dns_dkim_ok: number;
+  dns_dmarc_ok: number;
+  dns_checked_at: number | null;
+  signature_html: string;
+  catch_all_mailbox_id: string | null;
+  mailbox_count: number;
+}
+
+function Domains() {
+  const toast = useToast();
+  const { data, reload } = useAsync(() => api.get<{ domains: DomainRow[] }>('/settings/domains'), []);
+  const boxes = useAsync(() => api.get<{ mailboxes: { id: string; address: string; alias_of: string | null }[] }>('/settings/mailboxes'), []);
+  const [checking, setChecking] = useState<string | null>(null);
+  const [editing, setEditing] = useState<DomainRow | null>(null);
+
+  async function check(d: DomainRow) {
+    setChecking(d.id);
+    try {
+      await api.post(`/settings/domains/${d.id}/check`);
+      reload();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    } finally {
+      setChecking(null);
+    }
+  }
+
+  return (
+    <>
+      <Group
+        title="邮件域名"
+        desc="每个域名需要在 Cloudflare 中开启 Email Routing（收信）并在 Resend 中验证（发信）。详见 DEPLOY.md。"
+        action={
+          <button
+            className="btn btn-primary !h-7"
+            onClick={async () => {
+              const name = prompt('输入要添加的域名，例如 example.com');
+              if (!name) return;
+              try {
+                await api.post('/settings/domains', { name });
+                reload();
+              } catch (e) {
+                toast((e as Error).message, 'error');
+              }
+            }}
+          >
+            <Plus size={14} /> 添加域名
+          </button>
+        }
+      >
+        {!data ? (
+          <div className="flex justify-center p-8">
+            <Spinner />
+          </div>
+        ) : (
+          data.domains.map((d, i) => (
+            <div key={d.id} className={`px-4 py-3 ${i ? 'hairline-t' : ''}`}>
+              <div className="flex flex-wrap items-center gap-3">
+                <Globe size={16} className="text-accent" />
+                <span className="t-headline flex-1">{d.name}</span>
+                <span className="t-caption text-fg-3">{d.mailbox_count} 个邮箱</span>
+                <button className="btn btn-secondary !h-7" onClick={() => check(d)} disabled={checking === d.id}>
+                  {checking === d.id ? <Spinner size={13} /> : <RefreshCw size={13} />} 检测 DNS
+                </button>
+                <button className="btn btn-ghost !h-7" onClick={() => setEditing(d)}>
+                  设置
+                </button>
+                <button
+                  className="icon-btn"
+                  aria-label="删除域名"
+                  onClick={async () => {
+                    if (!confirm(`删除域名 ${d.name}？`)) return;
+                    await api.del(`/settings/domains/${d.id}`).catch((e) => toast(e.message, 'error'));
+                    reload();
+                  }}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+              <div className="t-footnote mt-2 flex flex-wrap gap-x-5 gap-y-1 pl-7 text-fg-2">
+                <span className="flex items-center gap-1.5"><Status ok={!!d.dns_mx_ok} /> MX（Email Routing）</span>
+                <span className="flex items-center gap-1.5"><Status ok={!!d.dns_spf_ok} /> SPF</span>
+                <span className="flex items-center gap-1.5"><Status ok={!!d.dns_dkim_ok} /> DKIM</span>
+                <span className="flex items-center gap-1.5"><Status ok={!!d.dns_dmarc_ok} /> DMARC</span>
+                <span className="text-fg-3">{d.dns_checked_at ? `检测于 ${formatTime(d.dns_checked_at)}` : '尚未检测'}</span>
+              </div>
+            </div>
+          ))
+        )}
+      </Group>
+
+      <Group title="DNS 记录参考" desc="收信由 Cloudflare Email Routing 自动添加；发信以 Resend 控制台显示的值为准">
+        <div className="t-footnote overflow-x-auto p-4 font-mono leading-[1.8] text-fg-2">
+          <div>MX    @                  route1/2/3.mx.cloudflare.net（Email Routing 自动添加）</div>
+          <div>TXT   @                  v=spf1 include:_spf.mx.cloudflare.net ~all</div>
+          <div>MX    send               feedback-smtp.&lt;region&gt;.amazonses.com（Resend 提供）</div>
+          <div>TXT   send               v=spf1 include:amazonses.com ~all（Resend 提供）</div>
+          <div>TXT   resend._domainkey  p=MIGfMA0...（Resend 提供的 DKIM 公钥）</div>
+          <div>TXT   _dmarc             v=DMARC1; p=quarantine; rua=mailto:admin@你的域名; adkim=r; aspf=r</div>
+        </div>
+      </Group>
+
+      <Modal
+        open={!!editing}
+        onClose={() => setEditing(null)}
+        title={`域名设置 · ${editing?.name}`}
+        width={600}
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setEditing(null)}>
+              取消
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={async () => {
+                if (!editing) return;
+                await api
+                  .patch(`/settings/domains/${editing.id}`, { is_active: !!editing.is_active, signature_html: editing.signature_html, catch_all_mailbox_id: editing.catch_all_mailbox_id })
+                  .catch((e) => toast(e.message, 'error'));
+                setEditing(null);
+                reload();
+              }}
+            >
+              保存
+            </button>
+          </>
+        }
+      >
+        {editing && (
+          <>
+            <Row first label="启用收信" hint="停用后，该域名的未知地址来信将不再投递">
+              <Switch on={!!editing.is_active} onChange={(v) => setEditing({ ...editing, is_active: v ? 1 : 0 })} />
+            </Row>
+            <div className="mt-3">
+              <Field label="Catch-all 投递邮箱" hint="发往该域名下不存在地址的邮件将投递到这里">
+                <select className="input" value={editing.catch_all_mailbox_id || ''} onChange={(e) => setEditing({ ...editing, catch_all_mailbox_id: e.target.value || null })}>
+                  <option value="">不设置（按 UNKNOWN_RECIPIENT_POLICY 处理）</option>
+                  {boxes.data?.mailboxes
+                    .filter((m) => !m.alias_of)
+                    .map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.address}
+                      </option>
+                    ))}
+                </select>
+              </Field>
+              <Field label="域名默认签名（HTML）" hint="所有成员都可在写信台插入该签名">
+                <textarea className="input font-mono !text-[12.5px]" rows={5} value={editing.signature_html} onChange={(e) => setEditing({ ...editing, signature_html: e.target.value })} />
+              </Field>
+            </div>
+          </>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+// ======================= 邮箱与别名（管理员） =======================
+interface MailboxAdminRow {
+  id: string;
+  address: string;
+  display_name: string;
+  user_id: string | null;
+  owner_email: string | null;
+  is_shared: number;
+  alias_of: string | null;
+  alias_target: string | null;
+}
+
+function Mailboxes() {
+  const toast = useToast();
+  const { refreshMe } = useApp();
+  const { data, reload } = useAsync(() => api.get<{ mailboxes: MailboxAdminRow[] }>('/settings/mailboxes'), []);
+  const users = useAsync(() => api.get<{ users: { id: string; email: string; name: string }[] }>('/settings/users'), []);
+  const [form, setForm] = useState<{ id?: string; address: string; display_name: string; user_id: string; is_shared: boolean; alias_of: string } | null>(null);
+
+  async function save() {
+    if (!form) return;
+    try {
+      if (form.id) await api.patch(`/settings/mailboxes/${form.id}`, { display_name: form.display_name, user_id: form.user_id || null, is_shared: form.is_shared });
+      else await api.post('/settings/mailboxes', { ...form, user_id: form.user_id || null, alias_of: form.alias_of || null });
+      setForm(null);
+      reload();
+      refreshMe();
+      toast('已保存', 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+
+  const real = data?.mailboxes.filter((m) => !m.alias_of) || [];
+
+  return (
+    <>
+      <Group
+        title="邮箱与别名"
+        desc="邮箱可分配给指定用户或设为团队共享；别名的来信会投递到目标邮箱，也可作为发件地址"
+        action={
+          <button className="btn btn-primary !h-7" onClick={() => setForm({ address: '', display_name: '', user_id: '', is_shared: false, alias_of: '' })}>
+            <Plus size={14} /> 新建
+          </button>
+        }
+      >
+        {!data ? (
+          <div className="flex justify-center p-8">
+            <Spinner />
+          </div>
+        ) : (
+          data.mailboxes.map((m, i) => (
+            <Row
+              key={m.id}
+              first={i === 0}
+              label={
+                <span className="flex flex-wrap items-center gap-2">
+                  {m.address}
+                  {m.alias_of && <span className="badge">别名 → {m.alias_target}</span>}
+                  {!!m.is_shared && <span className="badge badge-accent">团队共享</span>}
+                </span>
+              }
+              hint={`${m.display_name || '未设置显示名'} · ${m.owner_email ? `归属 ${m.owner_email}` : '未分配用户'}`}
+            >
+              {!m.alias_of && (
+                <button className="btn btn-ghost !h-7" onClick={() => setForm({ id: m.id, address: m.address, display_name: m.display_name, user_id: m.user_id || '', is_shared: !!m.is_shared, alias_of: '' })}>
+                  编辑
+                </button>
+              )}
+              <button
+                className="icon-btn"
+                aria-label="删除"
+                onClick={async () => {
+                  if (!confirm(`删除 ${m.address}？${m.alias_of ? '' : '该邮箱下的所有邮件与附件也会被永久删除！'}`)) return;
+                  await api.del(`/settings/mailboxes/${m.id}`).catch((e) => toast(e.message, 'error'));
+                  reload();
+                  refreshMe();
+                }}
+              >
+                <Trash2 size={14} />
+              </button>
+            </Row>
+          ))
+        )}
+      </Group>
+      <Modal
+        open={!!form}
+        onClose={() => setForm(null)}
+        title={form?.id ? '编辑邮箱' : '新建邮箱 / 别名'}
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setForm(null)}>
+              取消
+            </button>
+            <button className="btn btn-primary" onClick={save}>
+              保存
+            </button>
+          </>
+        }
+      >
+        {form && (
+          <>
+            <Field label="邮箱地址">
+              <input className="input" value={form.address} disabled={!!form.id} placeholder="support@msfts.org" onChange={(e) => setForm({ ...form, address: e.target.value })} />
+            </Field>
+            {!form.id && (
+              <Field label="类型" hint="别名不单独存储邮件，来信进入目标邮箱">
+                <select className="input" value={form.alias_of} onChange={(e) => setForm({ ...form, alias_of: e.target.value })}>
+                  <option value="">独立邮箱</option>
+                  {real.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      别名 → {m.address}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            )}
+            {!form.alias_of && (
+              <>
+                <Field label="发件显示名">
+                  <input className="input" value={form.display_name} placeholder="Cloud-Mail" onChange={(e) => setForm({ ...form, display_name: e.target.value })} />
+                </Field>
+                <Field label="分配给用户">
+                  <select className="input" value={form.user_id} onChange={(e) => setForm({ ...form, user_id: e.target.value })}>
+                    <option value="">不分配</option>
+                    {users.data?.users.map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name} · {u.email}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <label className="flex items-center gap-2 text-[13px]">
+                  <Switch on={form.is_shared} onChange={(v) => setForm({ ...form, is_shared: v })} /> 团队共享（所有成员可收发）
+                </label>
+              </>
+            )}
+          </>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+// ======================= 用户（管理员） =======================
+interface UserRow {
+  id: string;
+  email: string;
+  name: string;
+  role: 'admin' | 'member';
+  is_active: number;
+  last_login_at: number | null;
+}
+
+function UsersAdmin() {
+  const toast = useToast();
+  const { user: me, refreshMe } = useApp();
+  const { data, reload } = useAsync(() => api.get<{ users: UserRow[] }>('/settings/users'), []);
+  const [form, setForm] = useState<{ email: string; password: string; name: string; role: 'admin' | 'member'; createMailbox: boolean } | null>(null);
+
+  async function patch(id: string, body: Record<string, unknown>, msg: string) {
+    try {
+      await api.patch(`/settings/users/${id}`, body);
+      toast(msg, 'success');
+      reload();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+
+  return (
+    <>
+      <Group
+        title="用户管理"
+        desc="系统已关闭公开注册，所有账号由管理员在此创建"
+        action={
+          <button className="btn btn-primary !h-7" onClick={() => setForm({ email: '', password: '', name: '', role: 'member', createMailbox: true })}>
+            <Plus size={14} /> 新建用户
+          </button>
+        }
+      >
+        {!data ? (
+          <div className="flex justify-center p-8">
+            <Spinner />
+          </div>
+        ) : (
+          data.users.map((u, i) => (
+            <Row
+              key={u.id}
+              first={i === 0}
+              label={
+                <span className="flex flex-wrap items-center gap-2">
+                  {u.name || u.email}
+                  <span className={`badge ${u.role === 'admin' ? 'badge-accent' : ''}`}>{u.role === 'admin' ? '管理员' : '成员'}</span>
+                  {!u.is_active && <span className="badge !text-danger">已停用</span>}
+                  {u.id === me?.id && <span className="badge">我</span>}
+                </span>
+              }
+              hint={`${u.email} · ${u.last_login_at ? `最近登录 ${formatTime(u.last_login_at)}` : '从未登录'}`}
+            >
+              {u.id !== me?.id && (
+                <div className="flex items-center gap-1">
+                  <button className="btn btn-ghost !h-7" onClick={() => patch(u.id, { role: u.role === 'admin' ? 'member' : 'admin' }, '角色已更新')}>
+                    {u.role === 'admin' ? '设为成员' : '设为管理员'}
+                  </button>
+                  <button
+                    className="btn btn-ghost !h-7"
+                    onClick={() => {
+                      const p = prompt(`为 ${u.email} 设置新密码（至少 8 位）`);
+                      if (p) patch(u.id, { password: p }, '密码已重置');
+                    }}
+                  >
+                    重置密码
+                  </button>
+                  <Switch on={!!u.is_active} label="启用账号" onChange={(v) => patch(u.id, { is_active: v }, v ? '已启用' : '已停用')} />
+                  <button
+                    className="icon-btn"
+                    aria-label="删除用户"
+                    onClick={async () => {
+                      if (!confirm(`删除用户 ${u.email}？其邮箱会保留但不再归属任何人`)) return;
+                      await api.del(`/settings/users/${u.id}`).catch((e) => toast(e.message, 'error'));
+                      reload();
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              )}
+            </Row>
+          ))
+        )}
+      </Group>
+      <Modal
+        open={!!form}
+        onClose={() => setForm(null)}
+        title="新建用户"
+        footer={
+          <>
+            <button className="btn btn-secondary" onClick={() => setForm(null)}>
+              取消
+            </button>
+            <button
+              className="btn btn-primary"
+              onClick={async () => {
+                if (!form) return;
+                try {
+                  await api.post('/settings/users', form);
+                  toast('用户已创建', 'success');
+                  setForm(null);
+                  reload();
+                  refreshMe();
+                } catch (e) {
+                  toast((e as Error).message, 'error');
+                }
+              }}
+            >
+              创建
+            </button>
+          </>
+        }
+      >
+        {form && (
+          <>
+            <Field label="登录邮箱">
+              <input className="input" type="email" placeholder="name@msfts.org" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+            </Field>
+            <Field label="初始密码" hint="至少 8 位，请告知用户登录后修改">
+              <input className="input" type="text" autoComplete="off" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+            </Field>
+            <Field label="姓名">
+              <input className="input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            </Field>
+            <Field label="角色">
+              <Segmented
+                value={form.role}
+                onChange={(v) => setForm({ ...form, role: v })}
+                options={[
+                  { value: 'member', label: '成员' },
+                  { value: 'admin', label: '管理员' },
+                ]}
+              />
+            </Field>
+            <label className="flex items-center gap-2 text-[13px]">
+              <Switch on={form.createMailbox} onChange={(v) => setForm({ ...form, createMailbox: v })} /> 同时创建同名邮箱并分配给该用户
+            </label>
+          </>
+        )}
+      </Modal>
+    </>
+  );
+}
+
+// ======================= API Key =======================
+interface KeyRow {
+  id: string;
+  name: string;
+  key_prefix: string;
+  last_used_at: number | null;
+  expires_at: number | null;
+  revoked_at: number | null;
+  created_at: number;
+}
+
+function ApiKeys() {
+  const toast = useToast();
+  const { data, reload } = useAsync(() => api.get<{ keys: KeyRow[] }>('/settings/api-keys'), []);
+  const [created, setCreated] = useState<string | null>(null);
+  const origin = window.location.origin;
+
+  return (
+    <>
+      <Group
+        title="API Key"
+        desc="用于脚本或第三方系统调用 REST API。请求头携带 X-API-Key 或 Authorization: Bearer cm_xxx"
+        action={
+          <button
+            className="btn btn-primary !h-7"
+            onClick={async () => {
+              const name = prompt('为这个 API Key 命名', '自动化脚本');
+              if (!name) return;
+              try {
+                const r = await api.post<{ key: string }>('/settings/api-keys', { name });
+                setCreated(r.key);
+                reload();
+              } catch (e) {
+                toast((e as Error).message, 'error');
+              }
+            }}
+          >
+            <Plus size={14} /> 创建
+          </button>
+        }
+      >
+        {!data ? (
+          <div className="flex justify-center p-8">
+            <Spinner />
+          </div>
+        ) : !data.keys.length ? (
+          <Empty icon={<KeyRound size={34} strokeWidth={1.2} />} title="还没有 API Key" />
+        ) : (
+          data.keys.map((k, i) => (
+            <Row
+              key={k.id}
+              first={i === 0}
+              label={<span className="flex items-center gap-2">{k.name}{k.revoked_at && <span className="badge !text-danger">已吊销</span>}</span>}
+              hint={`${k.key_prefix} · 创建于 ${formatTime(k.created_at)} · ${k.last_used_at ? `最近使用 ${formatTime(k.last_used_at)}` : '从未使用'}`}
+            >
+              {!k.revoked_at && (
+                <button
+                  className="btn btn-danger !h-7"
+                  onClick={async () => {
+                    if (!confirm(`吊销「${k.name}」？使用它的程序将立即失效`)) return;
+                    await api.del(`/settings/api-keys/${k.id}`);
+                    reload();
+                  }}
+                >
+                  吊销
+                </button>
+              )}
+            </Row>
+          ))
+        )}
+      </Group>
+      <Group title="调用示例">
+        <pre className="code-view scroll whitespace-pre p-4 text-fg-2">{`# 发送 Markdown 邮件
+curl -X POST ${origin}/api/send \\
+  -H "X-API-Key: cm_xxx" -H "Content-Type: application/json" \\
+  -d '{"from":"admin@msfts.org","to":"someone@example.com","subject":"你好","mode":"markdown","body":"# 标题\\n- 列表"}'
+
+# 原样发送纯文本
+  -d '{"from":"admin@msfts.org","to":"someone@example.com","subject":"Hi","mode":"plain","body":"原样内容"}'
+
+# 查询收件箱
+curl ${origin}/api/threads?folder=inbox -H "X-API-Key: cm_xxx"`}</pre>
+      </Group>
+      <Modal
+        open={!!created}
+        onClose={() => setCreated(null)}
+        title="API Key 已创建"
+        footer={
+          <button className="btn btn-primary" onClick={() => setCreated(null)}>
+            我已保存
+          </button>
+        }
+      >
+        <p className="t-footnote mb-3 text-fg-2">这是唯一一次显示完整 Key，请立即复制保存。</p>
+        <div className="flex items-center gap-2 rounded-xl bg-surface-2 p-3">
+          <code className="min-w-0 flex-1 break-all font-mono text-[12.5px]">{created}</code>
+          <button
+            className="icon-btn"
+            aria-label="复制"
+            onClick={() => {
+              navigator.clipboard.writeText(created || '');
+              toast('已复制', 'success');
+            }}
+          >
+            <Copy size={14} />
+          </button>
+        </div>
+      </Modal>
+    </>
+  );
+}
