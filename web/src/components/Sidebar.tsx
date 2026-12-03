@@ -1,7 +1,5 @@
 import {
   Archive,
-  AtSign,
-  Bot,
   ChevronsUpDown,
   Contact,
   FileEdit,
@@ -15,7 +13,6 @@ import {
   PenSquare,
   Send,
   Settings,
-  ShieldCheck,
   Star,
   Sun,
   Trash2,
@@ -108,21 +105,7 @@ export default function Sidebar({ route }: { route: string[] }) {
         <Section title="工作台">
           <NavItem icon={<Contact size={15} />} label="通讯录" active={section === 'contacts'} onClick={() => navigate('contacts')} />
           <NavItem icon={<HardDrive size={15} />} label="R2 云盘" active={section === 'drive'} onClick={() => navigate('drive')} />
-          <NavItem icon={<Bot size={15} />} label="AI 助手" active={section === 'settings' && sub === 'ai'} onClick={() => navigate('settings/ai')} />
-        </Section>
-
-        <Section title="设置">
-          {user?.role === 'admin' && (
-            <NavItem icon={<AtSign size={15} />} label="域名与邮箱" active={section === 'settings' && (sub === 'domains' || sub === 'mailboxes')} onClick={() => navigate('settings/domains')} />
-          )}
-          <NavItem icon={<PenSquare size={15} />} label="签名" active={section === 'settings' && sub === 'signatures'} onClick={() => navigate('settings/signatures')} />
-          <NavItem icon={<ShieldCheck size={15} />} label="垃圾邮件与安全" active={section === 'settings' && sub === 'junk'} onClick={() => navigate('settings/junk')} />
-          <NavItem
-            icon={<Settings size={15} />}
-            label="系统设置"
-            active={section === 'settings' && !['ai', 'domains', 'mailboxes', 'signatures', 'junk'].includes(sub || '')}
-            onClick={() => navigate('settings/general')}
-          />
+          <NavItem icon={<Settings size={15} />} label="设置" active={section === 'settings'} onClick={() => navigate('settings/general')} />
         </Section>
       </nav>
 
