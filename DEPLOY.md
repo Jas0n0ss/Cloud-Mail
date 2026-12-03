@@ -647,35 +647,50 @@ sudo certbot renew --dry-run
 
 #### 第 7 步：Cloudflare WAF 放行
 
-站点开了 Bot Fight Mode、「I'm Under Attack」或对 `/api/*` 的质询规则时，网关的请求会被拦下，日志里是 `HTTP 403`，响应头带 `cf-mitigated: challenge`。
+网关通过 HTTPS 调用 Worker 的 `/api/sync/*` 和 `/api/auth/me`。站点开着质询规则、Bot 防护或较高的安全级别时，这些请求会被拦下，网关日志里是 `HTTP 403`，响应头带 `cf-mitigated: challenge`。需要放行两类请求：
 
-在 Security → WAF → 自定义规则 新建一条，点「编辑表达式」粘贴：
+| 来源 | 放行什么 | 为什么 |
+| --- | --- | --- |
+| 网关服务器 | 来自网关 IP 的全部请求 | 云厂商机房 IP（Azure、AWS 等）信誉分低，会被「安全级别」质询，按路径排除管不到 |
+| 邮件客户端 | 自动配置地址 | Thunderbird、Outlook 输入邮箱后会请求这些地址，它们只返回主机名和端口 |
+
+**规则 A：放行网关服务器 IP（必需）。** Security → WAF → 自定义规则 → 创建规则，点「编辑表达式」粘贴：
 
 ```text
-(
-  (starts_with(http.request.uri.path, "/api/sync/") or http.request.uri.path eq "/api/auth/me")
-  and len(http.request.headers["x-api-key"]) > 0
-)
-or starts_with(http.request.uri.path, "/.well-known/autoconfig/")
-or http.request.uri.path eq "/mail/config-v1.1.xml"
-or starts_with(lower(http.request.uri.path), "/autodiscover/")
+(ip.src eq 20.212.49.154)
 ```
 
-操作选「跳过」（Skip），勾选所有剩余自定义规则、速率限制规则、托管规则和超级 Bot Fight Mode。前半段放行带 API Key 的网关请求，后半段放行 Thunderbird / Outlook 的自动配置请求，这几个地址只返回服务器主机名和端口，不含敏感信息。
+把 IP 换成你的网关服务器公网 IP。操作选「跳过」（Skip），勾选所有剩余自定义规则、所有速率限制规则、所有托管规则、超级 Bot Fight Mode；展开「更多组件」全部勾上，重点是「安全级别」和「浏览器完整性检查」。保存后拖到规则列表第一位。
 
-网关所在服务器如果是云厂商机房 IP（Azure、AWS 等），还可能因为 IP 信誉被「安全级别」质询，上面那条按路径的规则管不到。在服务器上运行下面的命令，返回 `403` 且带 `cf-mitigated: challenge` 就是这种情况：
+**规则 B：放行自动配置和带 API Key 的请求。** 分两种情况：
+
+- 已经有一条对整个域名质询的规则（例如 `(http.host wildcard r"*.msfts.org")`）：编辑这条规则，在原表达式后面加 `and not (...)`，操作保持质询不变：
+
+  ```text
+  (http.host wildcard r"*.msfts.org") and not (((starts_with(http.request.uri.path, "/api/sync/") or http.request.uri.path eq "/api/auth/me") and len(http.request.headers["x-api-key"]) > 0) or starts_with(http.request.uri.path, "/.well-known/autoconfig/") or http.request.uri.path eq "/mail/config-v1.1.xml" or starts_with(lower(http.request.uri.path), "/autodiscover/"))
+  ```
+
+- 没有这样的规则：新建一条，表达式用括号里的部分，操作选「跳过」，勾选项同规则 A。
+
+注意三点：
+
+- 排除条件要用 `and not (...)`。写成 `or` 会让这些地址反而被质询。
+- 粘贴后 Cloudflare 会提示「当前表达式不受表达式生成器支持」。这只是说图形界面显示不了嵌套条件，规则本身有效。不要切回表达式生成器，直接保存。
+- 普通版 Bot Fight Mode 不能被规则跳过，开着的话需要在 Security → Bots 关掉。
+
+**验证。** 在网关服务器上运行：
 
 ```bash
-curl -s -o /dev/null -D - -H "X-API-Key: cm_test" https://mail.msfts.org/api/auth/me | grep -iE "^HTTP|cf-mitigated"
+curl -s -o /dev/null -D - -H "X-API-Key: cm_test" https://mail.msfts.org/api/auth/me | grep -iE "^HTTP|cf-mitigated|cf-ray"
 ```
 
-再加一条跳过规则并放到第一位：条件「IP 源地址 等于 网关服务器 IP」，操作「跳过」，勾选所有剩余自定义规则、速率限制、托管规则、超级 Bot Fight Mode，并在「更多组件」里勾选安全级别和浏览器完整性检查。改好后这条命令应返回 `401`。
-
-普通的 Bot Fight Mode 不能被规则跳过，开着的话需要关掉。
+返回 `HTTP/2 401` 说明请求已经到达 Worker（`cm_test` 是假密钥，401 是预期结果）。返回 `403` 且带 `cf-mitigated: challenge` 说明仍被拦截，到 Security → Events 用 `cf-ray` 的值搜索，能看到是哪条规则或哪个组件拦的。
 
 #### 第 8 步：添加账号
 
-到 设置 → 邮件客户端 点「生成客户端密码」，在手机或 Outlook 里添加账号：用户名填邮箱地址，密码填刚生成的客户端密码。
+到 设置 → 邮件客户端 点「生成客户端密码」，每台设备生成一个。这个密码以 `cm_` 开头，只显示一次，复制好再关闭弹窗。
+
+在手机或 Outlook 里添加账号：用户名填完整邮箱地址，密码填客户端密码，收件（IMAP）和发件（SMTP）两处都要填。**不能用网页登录密码**，网关会直接拒绝。设置页里有各客户端的分步说明。
 
 #### 常用运维命令
 
@@ -700,6 +715,8 @@ docker compose restart gateway    # 重启
 | `IMAP_IDLE_POLL_MS` | 20000 | IDLE 时检查新邮件的间隔 |
 | `IMAP_CACHE_MB` | 128 | 邮件原文内存缓存上限 |
 
+Docker 镜像里 `IMAP_PORT`、`SMTP_PORT`、`SUBMISSION_PORT` 分别设为 1993、1465、1587，由 compose 映射到主机的 993、465、587。
+
 ### 7.5 本地开发
 
 ```bash
@@ -719,6 +736,36 @@ cd gateway && npm install && npm run dev
 
 ---
 
+### 7.7 部署排错
+
+下面是实际部署时遇到过的问题，按出现顺序排列。
+
+| 现象 | 原因 | 解决 |
+| --- | --- | --- |
+| certbot standalone 报 `Timeout during connect (likely firewall problem)` | 80 端口被云安全组或防火墙挡住 | 改用第 3 步的 Cloudflare DNS 验证，不需要 80 端口 |
+| certbot DNS 验证报 `10000 Authentication error` | API 令牌缺「区域：DNS：编辑」权限，只能读区域、不能写 TXT 记录 | 编辑令牌补上该权限，用第 3 步第 4 小步的命令自检 |
+| 网关日志 `EACCES: permission denied, open '/etc/letsencrypt/live/...'` | `/etc/letsencrypt` 只有 root 可读，容器以 `node` 用户运行 | 运行 `sudo ./sync-cert.sh` 把证书复制到 `gateway/certs/` |
+| 网关日志 `listen EACCES: permission denied 0.0.0.0:993` | 非 root 用户不能监听 1024 以下端口 | 容器内监听 1993 / 1465 / 1587，由 compose 映射，已是默认配置 |
+| 外部连不上 993 / 465 / 587 | 云安全组（如 Azure NSG）或 firewalld 没放行 | 两处都放行入站 TCP 993、465、587 |
+| 客户端提示用户名或密码无效，日志 `password is not a client password (cm_...)` | 填的是网页登录密码 | 到 设置 → 邮件客户端 生成客户端密码，收件和发件两处都换成它 |
+| 日志 `client password rejected by Cloud-Mail` | 客户端密码已吊销或复制不完整 | 重新生成一个 |
+| 日志 `[auth] error ... HTTP 403` | 网关调用 Worker 时被 Cloudflare 质询 | 按第 7 步加 WAF 规则，用验证命令确认返回 401 |
+| 日志 `locked out` 或客户端提示失败次数过多 | 同一 IP 连续失败 5 次，锁定 15 分钟 | 修好原因后 `docker compose restart gateway` 清除锁定 |
+| 服务器重启后网关没起来 | Docker 服务没设开机启动 | `sudo systemctl enable --now docker containerd` |
+
+查看登录相关日志：
+
+```bash
+docker compose logs --tail 50 | grep auth
+```
+
+每次登录都会记录结果和原因（不记录密码），例如：
+
+```text
+[auth] ok user="admin@msfts.org" ip=203.0.113.5
+[auth] failed user="admin@msfts.org" ip=203.0.113.5: password is not a client password (cm_...), length 14 (1/5)
+```
+
 ## 常见问题
 
 **收不到邮件**：确认 Email Routing 已启用、Catch-all 或地址规则指向 `cloud-mail` Worker；在 Worker 的 Observability 日志里查看 `email` 事件。收件地址没有对应邮箱时，按 `UNKNOWN_RECIPIENT_POLICY` 投递给管理员或退信。
@@ -727,7 +774,7 @@ cd gateway && npm install && npm run dev
 
 **页面提示数据库尚未初始化**：执行 `npm run db:migrate:remote`（本地为 `:local`）。
 
-**客户端登录失败**：用户名必须是完整邮箱地址，密码是 设置 → 邮件客户端 里生成的客户端密码。网关日志出现 `HTTP 403` 时，见 7.3 第 7 步的 WAF 设置。
+**客户端登录失败**：用户名必须是完整邮箱地址，密码是 设置 → 邮件客户端 里生成的客户端密码。具体原因看网关日志 `docker compose logs --tail 50 | grep auth`，对照 7.7 节排错。
 
 **忘记管理员密码**：`npm run admin:init:remote -- --password '新密码'`。
 
