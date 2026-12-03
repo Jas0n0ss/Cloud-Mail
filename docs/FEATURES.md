@@ -1,5 +1,7 @@
 # Cloud-Mail 产品功能
 
+**简体中文** · [English](FEATURES.en.md)
+
 按使用场景分组。每项标出入口，方便对照界面查找。部署和配置见 [DEPLOY.md](../DEPLOY.md)，实现原理见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
 ## 账号与邮箱

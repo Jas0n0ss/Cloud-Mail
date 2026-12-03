@@ -4,6 +4,8 @@
 
 # Cloud-Mail
 
+**简体中文** · [English](README.en.md)
+
 **跑在 Cloudflare 上的多域名邮件与文件工作台**
 
 不用自己的服务器：一个 Worker 加上 D1、R2、Email Routing 和 Resend，就能收发邮件、存文件、用 AI 处理邮件。<br/>

@@ -1,5 +1,7 @@
 # Cloud-Mail AI 设计
 
+**简体中文** · [English](AI.en.md)
+
 AI 相关代码集中在三个文件：
 
 | 文件 | 内容 |

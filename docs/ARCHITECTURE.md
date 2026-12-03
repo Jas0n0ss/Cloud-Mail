@@ -1,5 +1,7 @@
 # Cloud-Mail 技术架构
 
+**简体中文** · [English](ARCHITECTURE.en.md)
+
 Cloud-Mail 没有自己的服务器。一个 Cloudflare Worker 同时承担四件事：接收 Email Routing 转来的邮件、通过 Resend 发信、提供 `/api` 接口、托管前端静态页面。数据放在 D1（结构化数据）和 R2（邮件原文、附件、云盘文件、壁纸）里。
 
 ## 整体架构
@@ -238,6 +240,7 @@ erDiagram
 | --- | --- |
 | `junk:{userId}` | 垃圾邮件过滤级别、信任联系人、自动清理天数 |
 | `wallpaper:{userId}` | 壁纸 id、遮罩强度、自定义图片的 R2 key |
+| `registration` | 公开注册开关与可注册的域名 |
 | `ai_model:{provider}:{baseUrl}:{model}` | 该 AI 渠道上次成功的模型 |
 
 ### R2 目录约定
@@ -262,7 +265,7 @@ erDiagram
 
 | 项 | 做法 |
 | --- | --- |
-| 注册 | 关闭公开注册，`/api/auth/register` 返回 403，账号由管理员创建 |
+| 注册 | 默认关闭，`/api/auth/register` 返回 403；管理员打开后限定域名、保留系统地址、按 IP 限速 |
 | 密码 | PBKDF2-SHA256，10 万次迭代（Workers 允许的上限） |
 | 会话 | Web Crypto 签发 HS256 JWT；`token_version` 递增即可让旧令牌全部失效 |
 | API Key | 只存 SHA-256 哈希，展示时只给前缀 |

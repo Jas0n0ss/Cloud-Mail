@@ -1,5 +1,7 @@
 # Cloud-Mail 部署指南
 
+**简体中文** · [English](DEPLOY.en.md)
+
 Cloud-Mail 跑在一个 Cloudflare Worker 上：Hono 提供 `/api/*` 接口，Workers Assets 托管 React 前端，`email()` 处理器接收 Email Routing 转来的邮件。元数据存 D1，原始 `.eml`、附件和云盘文件存 R2，发信走 Resend。
 
 本文按这个顺序组织：快速开始 → 部署教程 → 环境配置 → 邮件发送 → AI 接入与系统设置 → API 接口。
@@ -16,7 +18,7 @@ Cloud-Mail 跑在一个 Cloudflare Worker 上：Hono 提供 `/api/*` 接口，Wo
 | R2 存储桶 | `cloud-mail-storage` |
 | 初始管理员 | `admin@msfts.org`（密码在 `.dev.vars` / Secret 中设置） |
 | 发信渠道 | Resend（`RESEND_API_KEY`） |
-| 鉴权 | JWT（网页登录）+ API Key（外部调用），无公开注册 |
+| 鉴权 | JWT（网页登录）+ API Key（外部调用），公开注册默认关闭 |
 
 ```mermaid
 flowchart LR
@@ -249,8 +251,10 @@ routes = [
 
 ### 账号与注册
 
-- 没有公开注册入口。登录页只有邮箱和密码，`/api/auth/register` 固定返回 `403`。
-- 账号来源只有三种：首次启动时根据 `ADMIN_EMAIL` 自动创建、`scripts/init-admin.mjs`、管理员在「设置 → 用户」中创建。
+- 公开注册默认关闭：登录页只有邮箱和密码，`/api/auth/register` 返回 `403`。
+- 管理员可以在「设置 → 用户 → 公开注册」打开开关，并选择允许注册的域名。打开后登录页出现「注册」入口，访客自己创建成员账号和同名邮箱。admin、postmaster、noreply 等系统地址不能注册，已被占用的地址也不行；密码至少 8 位；同一 IP 每小时最多注册 5 次。
+- 新注册的地址要能收信，Email Routing 里需要把它（或该域名的 Catch-all）路由到 `cloud-mail` Worker，见 2.6 节。
+- 其他账号来源：首次启动时根据 `ADMIN_EMAIL` 自动创建、`scripts/init-admin.mjs`、管理员在「设置 → 用户」中创建。
 - 修改密码、停用账号或调整角色后，该用户已签发的 JWT 立即失效（`token_version` 递增）。
 
 ---
@@ -378,7 +382,8 @@ API Key 在「设置 → API Key」创建，完整值只显示一次。
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | POST | `/auth/login` | `{email, password}` → `{token, user}` |
-| POST | `/auth/register` | 固定返回 `403`（无公开注册） |
+| GET | `/auth/config` | 无需鉴权：应用名称、是否开放注册、可注册的域名 |
+| POST | `/auth/register` | `{name?, email, password}` → `{token, user}`；未开放注册时返回 `403` |
 | GET | `/auth/me` | 当前用户与可用发件地址 |
 | POST | `/auth/password` | `{oldPassword, newPassword}` |
 | PATCH | `/auth/profile` | `{name?, default_from?}` |
@@ -467,6 +472,7 @@ curl -X POST https://mail.msfts.org/api/send -H "X-API-Key: cm_xxx" -H "Content-
 | POST | `/settings/domains/:id/check` | DNS 检测（管理员） |
 | GET / POST / PATCH / DELETE | `/settings/mailboxes` | 邮箱与别名（写操作需管理员） |
 | GET / POST / PATCH / DELETE | `/settings/users` | 用户（管理员） |
+| GET / PATCH | `/settings/registration` | 公开注册开关与可注册域名 `{enabled, domains}`（管理员） |
 | GET / PATCH | `/settings/junk` | 垃圾邮件筛选设置与拦截 / 安全名单 |
 | POST / DELETE | `/settings/sender-rules` | 添加 `{kind: 'block'|'safe', pattern}` / 删除名单条目 |
 | GET | `/health` | 健康检查（无需鉴权） |

@@ -1,0 +1,116 @@
+# Cloud-Mail features
+
+[简体中文](FEATURES.md) · **English**
+
+Grouped by task, with the place in the interface where each feature lives. The interface is in Chinese, so menu paths show the Chinese label in parentheses. Deployment and configuration are in [DEPLOY.en.md](../DEPLOY.en.md); how things work is in [ARCHITECTURE.en.md](ARCHITECTURE.en.md).
+
+## Accounts and mailboxes
+
+- **Public sign-up switch**: off by default, so only admins can create accounts, under Settings → Users (设置 → 用户). On the same page an admin can turn on "Allow public sign-up" (允许公开注册) and choose which domains are open. The login page then shows a sign-up link. System addresses such as admin and postmaster cannot be registered, and each IP can register at most 5 times an hour. A new address only receives mail once Email Routing sends it (or the domain's catch-all) to the Worker.
+- **Multiple domains**: add domains under Settings → Domains (域名) and check the MX, SPF, DKIM and DMARC records with one click.
+- **Mailboxes and aliases**: Settings → Mailboxes & aliases (邮箱与别名). Mail to an alias is delivered to its target mailbox. A mailbox can be shared with the whole team.
+- **Catch-all**: each domain can name one mailbox to receive mail sent to unknown addresses.
+- **Your own mailbox only**: the sidebar shows the signed-in address under the `Cloud-Mail` title, and the mail list shows only that mailbox.
+- **API keys**: Settings → API Key, for scripts and other programs that call `/api`.
+
+## Reading mail
+
+- **Folders**: Inbox, Starred, Sent, Drafts, Archive, Junk, Trash.
+- **Thread view**: messages in one conversation are grouped and sorted by time, with quoted text collapsed.
+- **HTML mail**: sanitized and shown in a sandbox. You can switch between dark-mode adaptation and the original colors.
+- **Top toolbar** (Outlook-style; narrow screens show icons only):
+
+| Button | Action |
+| --- | --- |
+| Delete / Archive | Move to Trash or Archive |
+| Report ▾ | Report spam or phishing (phishing also blocks the sender) |
+| Move ▾ | Move to Inbox, Archive, Junk or Trash |
+| Flag | Star or unstar |
+| Sync | Refresh the thread |
+| Block ▾ | Block the sender, block the whole domain, or trust the sender |
+| AI summary | Generate a summary, to-dos and a category |
+| Translate | Translate the latest incoming message between Chinese and English |
+| Immersive reader | Full-screen reading with adjustable font size and read-aloud |
+| … | Dark-mode adaptation toggle, download `.eml`, forward as attachment, edit labels |
+
+- **Bottom of each message**: Reply, Reply all, Forward.
+- **The … menu on each message**: forward as attachment, edit and resend, delete, report, block, translate, view details, download.
+- **Sender verification badge**: the header shows SPF / DKIM / DMARC results and warns when the display name imitates another address.
+
+## Composing
+
+- **Multiple From addresses**: switch between the addresses you are allowed to use.
+- **Recipients**: To, Cc and Bcc are tag inputs with suggestions from your contacts.
+- **Two body modes**:
+
+| Mode | What is sent |
+| --- | --- |
+| Markdown | Live preview; rendered to HTML on send, with a plain-text version attached |
+| Plain (原样发送) | Plain text only, exactly as typed, with no formatting and no signature added |
+
+- **Attachments**: upload from your computer or pick from the R2 drive; the original message can be forwarded as an `.eml` attachment.
+- **Signatures**: Settings → Signatures (签名). Set a default per From address and insert it by hand while writing.
+- **Drafts**: saved automatically.
+- **Quick reply**: reply at the bottom of a thread, without quoting the original.
+
+## AI assistant
+
+Entry points: the reader toolbar, the AI button in the composer, and Settings → AI assistant (AI 助手). Design details are in [AI.en.md](AI.en.md).
+
+- **Thread summary**: 3 to 5 sentences, plus to-dos, a category, a priority and labels.
+- **Draft a reply**: pick a tone (concise, professional, friendly, formal, casual) and optionally add points to cover.
+- **Rewrite**: polish, expand, fix errors, shorten, more formal, friendlier, translate to English, translate to Chinese.
+- **Auto-classification**: with `AI_AUTO_CLASSIFY` on, new mail is summarized and classified in the background as it arrives.
+- **Automatic model choice**: leave the model field empty. The system fetches the provider's model list and switches to a newer model when one is retired.
+- **Global and personal channels**: global channels set up by an admin are available to everyone; personal channels only to their owner.
+
+## Spam and security
+
+Entry point: Settings → Spam & security (垃圾邮件与安全).
+
+- **Filter level**:
+
+| Level | Behavior |
+| --- | --- |
+| Off | Only the block list applies |
+| Standard (default) | DMARC failures, and SPF failures without a valid DKIM signature, go to Junk |
+| Strict | Also catches mail that fails both SPF and DKIM, and mail whose display name imitates another address |
+
+- **Trusted contacts**: once you have written to someone, their mail is never marked as spam.
+- **Block list and safe senders**: full addresses or whole domains. When blocking, you can also move that sender's existing mail to Junk.
+- **One-click actions**: mark as spam, not spam, not spam and trust the sender, empty Junk.
+- **Safe mode for spam**: links in Junk are not clickable and remote images do not load until you click "Show links and images" (显示链接和图片).
+- **Automatic cleanup**: spam older than the set number of days (30 by default) moves to Trash every day at 03:00 UTC.
+
+## R2 drive
+
+Entry point: "R2 drive" (R2 云盘) in the sidebar.
+
+- Upload (drag and drop works), create folders, rename, delete, download, check usage.
+- Preview images, PDF, Markdown, code (with syntax highlighting) and plain text.
+- Send files directly as attachments; save mail attachments to the drive with one click.
+
+## Contacts
+
+- Contacts and the number of interactions are recorded automatically as you send and receive mail.
+- Edit name, company, notes and labels. Suggestions while composing are ranked by how often you interact.
+
+## Mail clients (IMAP / SMTP)
+
+Entry point: Settings → Mail clients (邮件客户端). Deploy the `gateway/` service first; see section 7 of [DEPLOY.en.md](../DEPLOY.en.md).
+
+- Add the account in Outlook, iPhone Mail, the Gmail app or Thunderbird and keep it in sync with the web app.
+- The user name is the email address. The password is a client password generated on the settings page, one per device, each revocable on its own.
+- iPhone, iPad and Mac can download a configuration profile to add the account in one step. Thunderbird and Outlook find the servers after you enter the address.
+- The settings page has manual steps for iPhone, Mac Mail, Outlook desktop and mobile, the Gmail app and Thunderbird, with the server and user name already filled in.
+- New mail is pushed within about 5 seconds. Read, starred, move and delete sync both ways. Mail sent from a client appears in Sent.
+
+## Appearance
+
+Entry point: Settings → General (通用).
+
+- **Theme**: light, dark or follow the system, in an Apple-style frosted glass look.
+- **Wallpapers**: 10 built-in wallpapers (aurora, dunes, starry sky, deep sea, forest, sunset, graphite, mountains, dawn, mint), all drawn with CSS and SVG with no external images.
+- **Upload your own wallpaper**: PNG, JPEG, WebP, GIF or AVIF up to 8 MB. It is stored in R2 and follows you to other devices.
+- **Background dimming**: 0 to 80%. Turn it up when a busy wallpaper makes text hard to read.
+- **Default body mode**: whether new messages start in Markdown or plain mode.

@@ -1,5 +1,7 @@
 # Cloud-Mail 待办清单
 
+**简体中文** · [English](TODO.en.md)
+
 ## 支持 IMAP / SMTP，在 Outlook 和手机邮件 App 里收发
 
 **目标**：在 Outlook（桌面和移动端）、iOS 邮件、Gmail App 等客户端里添加 Cloud-Mail 账号，直接收发邮件，和网页版数据同步。
