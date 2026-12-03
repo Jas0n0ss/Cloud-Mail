@@ -204,6 +204,25 @@ routes = [
 
 ---
 
+### 2.7 自动部署（GitHub Actions）
+
+仓库自带两个工作流：
+
+| 工作流 | 触发 | 做什么 |
+| --- | --- | --- |
+| `.github/workflows/deploy.yml` | 推送到 `main`（只改 `gateway/`、`docs/`、`*.md` 时不触发），或在 Actions 页面手动运行 | 类型检查、构建前端、执行 D1 远程迁移、`wrangler deploy` |
+| `.github/workflows/gateway-image.yml` | `gateway/` 有改动，或推送 `gateway-v*` 标签 | 构建网关镜像并推送到 `ghcr.io/<owner>/cloud-mail-gateway` |
+
+部署工作流需要一个 Cloudflare API 令牌。Cloudflare 后台「我的个人资料 → API 令牌 → 创建令牌」，选「编辑 Cloudflare Workers」模板，再补一项权限：
+
+| 类型 | 资源 | 权限 |
+| --- | --- | --- |
+| 账户 | D1 | 编辑 |
+
+账户资源选你的账号，区域资源选 `msfts.org`（自定义域名需要）。创建后到 GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret，名称填 `CLOUDFLARE_API_TOKEN`。账号 ID 已写在 `wrangler.toml` 的 `account_id` 里，不需要另外配置。
+
+没有配置令牌时，工作流只做类型检查和构建，跳过部署。Worker 的密钥（`JWT_SECRET`、`RESEND_API_KEY` 等）保存在 Cloudflare 里，部署不会覆盖它们。
+
 ## 3. 环境配置
 
 | 变量 | 类型 | 默认值 | 说明 |

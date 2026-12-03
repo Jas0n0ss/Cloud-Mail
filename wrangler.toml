@@ -3,6 +3,8 @@
 # 文档：DEPLOY.md
 # ============================================================
 name = "cloud-mail"
+# Cloudflare 账号 ID（不是密钥），CI 自动部署时使用
+account_id = "303371b9bd14ac36b354359217884e38"
 main = "worker/src/index.ts"
 compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
