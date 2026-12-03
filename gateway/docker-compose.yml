@@ -11,6 +11,8 @@
 services:
   gateway:
     image: ${GATEWAY_IMAGE:-ghcr.io/jas0n0ss/cloud-mail-gateway:latest}
+    # 克隆了整个仓库时，docker compose up -d --build 会用本地代码构建
+    build: .
     container_name: cloud-mail-gateway
     restart: unless-stopped
     environment:
@@ -42,7 +44,7 @@ services:
     restart: unless-stopped
     environment:
       MAIL_HOST: ${MAIL_HOST}
-      CF_API_TOKEN: ${CF_API_TOKEN:?请在 .env 里设置 CF_API_TOKEN}
+      CF_API_TOKEN: ${CF_API_TOKEN:-}
       ACME_EMAIL: ${ACME_EMAIL:-}
     volumes:
       - letsencrypt:/etc/letsencrypt
@@ -52,6 +54,10 @@ services:
       - |
         set -e
         trap 'exit 0' TERM INT
+        if [ -z "$$CF_API_TOKEN" ]; then
+          echo "[certbot] CF_API_TOKEN 未设置：请在 .env 里填写 Cloudflare API 令牌，然后 docker compose up -d" >&2
+          while :; do sleep 3600 & wait $$!; done
+        fi
         printf 'dns_cloudflare_api_token = %s\n' "$$CF_API_TOKEN" > /etc/letsencrypt/cloudflare.ini
         chmod 600 /etc/letsencrypt/cloudflare.ini
         LIVE=/etc/letsencrypt/live/$$MAIL_HOST
