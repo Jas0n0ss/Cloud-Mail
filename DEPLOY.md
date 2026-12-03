@@ -501,7 +501,7 @@ flowchart LR
 #### 第 1 步：DNS 与防火墙
 
 - 在 Cloudflare 添加 A 记录 `imap.msfts.org`，指向服务器 IP，**代理状态设为「仅 DNS」（灰云）**。橙云只代理 HTTP，IMAP / SMTP 连不上。
-- 服务器防火墙或云安全组放行 TCP `993`、`465`、`587`，以及申请证书用的 `80`。
+- 服务器防火墙或云安全组放行 TCP `993`、`465`、`587`。用 standalone 方式申请证书时还要放行 `80`；改用下面的 DNS 验证则不需要。
 
 #### 第 2 步：拉取代码、申请证书
 
@@ -518,6 +518,21 @@ cp .env.example .env
 | --- | --- | --- |
 | `MAIL_HOST` | `imap.msfts.org` | 网关主机名，也是证书的域名 |
 | `CLOUD_MAIL_URL` | `https://mail.msfts.org` | Cloud-Mail 网页地址 |
+
+不想开放 80 端口，可以改用 Cloudflare DNS 验证。先在 Cloudflare 后台「我的个人资料 → API 令牌」用「编辑区域 DNS」模板创建令牌，区域只选 `msfts.org`，然后：
+
+```bash
+sudo dnf install -y epel-release && sudo dnf install -y python3-certbot-dns-cloudflare   # Debian / Ubuntu：apt install python3-certbot-dns-cloudflare
+sudo mkdir -p /root/.secrets
+sudo sh -c 'printf "dns_cloudflare_api_token = %s\n" "粘贴令牌" > /root/.secrets/cloudflare.ini'
+sudo chmod 600 /root/.secrets/cloudflare.ini
+sudo certbot certonly --dns-cloudflare \
+  --dns-cloudflare-credentials /root/.secrets/cloudflare.ini \
+  --dns-cloudflare-propagation-seconds 30 \
+  -d imap.msfts.org
+```
+
+证书路径和 standalone 方式相同，后续步骤不变。
 
 #### 第 3 步：启动
 
