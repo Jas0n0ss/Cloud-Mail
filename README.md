@@ -11,18 +11,9 @@
 
 <p>
   <img alt="Cloudflare Workers" src="https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white" />
-  <img alt="D1" src="https://img.shields.io/badge/D1-SQLite-003B57?logo=sqlite&logoColor=white" />
-  <img alt="R2" src="https://img.shields.io/badge/R2-Storage-F38020?logo=cloudflare&logoColor=white" />
-  <img alt="Hono" src="https://img.shields.io/badge/Hono-4-E36002?logo=hono&logoColor=white" />
   <img alt="React" src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black" />
-  <img alt="Vite" src="https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white" />
-  <img alt="Tailwind CSS" src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white" />
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white" />
 </p>
-
-[功能](#功能) · [截图](#截图) · [架构](#架构) · [快速开始](#快速开始) · [文档](#文档) · [部署指南](DEPLOY.md)
-
-<br/>
 
 <img src="docs/images/mail-light.jpg" alt="Cloud-Mail 收件箱（浅色，山峦壁纸）" width="100%" />
 
@@ -30,56 +21,16 @@
 
 ## 功能
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <h3>📬 邮件</h3>
-      多域名、邮箱别名、团队共享邮箱、catch-all。<br/>
-      线程视图，仿 Outlook 的工具栏：存档、移动、报告、阻止、沉浸式阅读。
-    </td>
-    <td width="50%" valign="top">
-      <h3>✍️ 写信</h3>
-      Markdown 实时预览并渲染成 HTML 发送，或原样发送纯文本，一个字都不改。<br/>
-      附件可来自本地、R2 云盘或原邮件，草稿自动保存。
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h3>✨ AI 助手</h3>
-      线程摘要与待办、自动分类、按语气起草回复、润色和中英互译。<br/>
-      支持 OpenAI、Claude、Gemini、DeepSeek 和兼容接口，模型自动发现，下线自动切换。
-    </td>
-    <td valign="top">
-      <h3>🛡️ 垃圾邮件与安全</h3>
-      按 SPF / DKIM / DMARC 判定可疑邮件，拦截名单和安全发件人名单。<br/>
-      垃圾邮件里的链接和远程图片默认禁用，过期自动清理。
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h3>📱 邮件客户端</h3>
-      可选的 IMAP / SMTP 网关，在 Outlook、iPhone 邮件、Gmail App 里收发。<br/>
-      新邮件约 20 秒推送，已读、星标、移动双向同步。
-    </td>
-    <td valign="top">
-      <h3>☁️ R2 云盘</h3>
-      上传、整理、在线预览图片、PDF、Markdown 和代码。<br/>
-      文件直接作为附件发送，邮件附件一键存入云盘。
-    </td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <h3>🎨 外观</h3>
-      浅色、深色、跟随系统，Apple 风格毛玻璃界面。<br/>
-      10 款内置壁纸，也可以上传自己的图片，换设备自动同步。
-    </td>
-    <td valign="top">
-      <h3>🔐 账号与权限</h3>
-      关闭公开注册，账号由管理员创建。<br/>
-      PBKDF2 密码哈希、JWT 会话、可吊销的 API Key，AI Key 加密存储。
-    </td>
-  </tr>
-</table>
+| 模块 | 说明 |
+| --- | --- |
+| 邮件 | 多域名、邮箱别名、共享邮箱、catch-all；线程视图，仿 Outlook 的工具栏 |
+| 写信 | Markdown 渲染成 HTML 发送，或原样发送纯文本；附件可来自本地、R2 云盘或原邮件；草稿自动保存 |
+| AI | 线程摘要与待办、自动分类、按语气起草回复、润色和中英互译；模型自动发现，下线自动切换 |
+| 垃圾邮件与安全 | 按 SPF / DKIM / DMARC 判定；拦截名单与安全发件人名单；可疑邮件禁用链接和图片 |
+| 邮件客户端 | 可选的 IMAP / SMTP 网关，在 Outlook、iPhone 邮件、Gmail App 里收发 |
+| R2 云盘 | 上传、管理、在线预览图片、PDF、Markdown、代码；文件直接作为附件发送 |
+| 外观 | 浅色、深色、跟随系统；10 款内置壁纸，可上传自己的图片 |
+| 账号 | 关闭公开注册；PBKDF2 密码哈希、JWT 会话、可吊销的 API Key |
 
 完整功能说明见 [docs/FEATURES.md](docs/FEATURES.md)。
 
@@ -87,18 +38,12 @@
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/mail-dark.jpg" alt="深色模式，极光壁纸" /></td>
-    <td width="50%"><img src="docs/images/wallpapers.jpg" alt="背景壁纸设置" /></td>
+    <td width="50%"><img src="docs/images/mail-dark.jpg" alt="深色模式" /></td>
+    <td width="50%"><img src="docs/images/mail-clients.png" alt="邮件客户端设置" /></td>
   </tr>
   <tr>
-    <td align="center"><sub>深色模式 · 极光壁纸</sub></td>
-    <td align="center"><sub>10 款内置壁纸 + 本地上传</sub></td>
-  </tr>
-  <tr>
-    <td colspan="2"><img src="docs/images/mail-clients.png" alt="邮件客户端设置" /></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><sub>邮件客户端：生成客户端密码，iPhone 一键下载配置描述文件</sub></td>
+    <td align="center"><sub>深色模式</sub></td>
+    <td align="center"><sub>邮件客户端设置</sub></td>
   </tr>
 </table>
 
