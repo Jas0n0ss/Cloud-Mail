@@ -1,17 +1,21 @@
 # Cloud-Mail IMAP / SMTP 网关
 #
-# 用法：
-#   1. 复制 .env.example 为 .env，改成你的域名
-#   2. 申请证书（DNS 验证，见 DEPLOY.md 7.3），再复制给容器：sudo ./sync-cert.sh
-#   3. docker compose up -d --build
+# 只需要这个文件和 .env：
+#   1. 复制 .env.example 为 .env，填好域名和 Cloudflare API 令牌
+#   2. docker compose up -d
+#
+# certbot 容器用 Cloudflare DNS 验证申请证书，每 12 小时检查一次续期；
+# 网关检测到证书文件变化后自动重新加载，不用重启。
+# 镜像由 GitHub Actions 自动构建：ghcr.io/jas0n0ss/cloud-mail-gateway
+
 services:
   gateway:
-    build: .
+    image: ${GATEWAY_IMAGE:-ghcr.io/jas0n0ss/cloud-mail-gateway:latest}
     container_name: cloud-mail-gateway
     restart: unless-stopped
     environment:
-      CLOUD_MAIL_URL: ${CLOUD_MAIL_URL:-https://mail.msfts.org}
-      HOSTNAME_PUBLIC: ${MAIL_HOST:-imap.msfts.org}
+      CLOUD_MAIL_URL: ${CLOUD_MAIL_URL:?请在 .env 里设置 CLOUD_MAIL_URL}
+      HOSTNAME_PUBLIC: ${MAIL_HOST:?请在 .env 里设置 MAIL_HOST}
       TLS_CERT: /certs/fullchain.pem
       TLS_KEY: /certs/privkey.pem
       # 容器以非 root 运行，不能监听 1024 以下端口，内部用高位端口，由下面的 ports 映射
@@ -19,15 +23,80 @@ services:
       SMTP_PORT: "1465"
       SUBMISSION_PORT: "1587"
     volumes:
-      # /etc/letsencrypt 只有 root 可读，容器以 node 用户运行，
-      # 所以由 sync-cert.sh 把证书复制到 ./certs 再挂载
-      - ./certs:/certs:ro
+      - certs:/certs:ro
     ports:
       - "993:1993"   # IMAP（SSL/TLS）
       - "465:1465"   # SMTP（SSL/TLS）
       - "587:1587"   # SMTP（STARTTLS）
-    logging:
+    labels:
+      - com.centurylinklabs.watchtower.enable=true
+    logging: &logging
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+  certbot:
+    image: certbot/dns-cloudflare:latest
+    container_name: cloud-mail-certbot
+    restart: unless-stopped
+    environment:
+      MAIL_HOST: ${MAIL_HOST}
+      CF_API_TOKEN: ${CF_API_TOKEN:?请在 .env 里设置 CF_API_TOKEN}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - letsencrypt:/etc/letsencrypt
+      - certs:/certs
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        trap 'exit 0' TERM INT
+        printf 'dns_cloudflare_api_token = %s\n' "$$CF_API_TOKEN" > /etc/letsencrypt/cloudflare.ini
+        chmod 600 /etc/letsencrypt/cloudflare.ini
+        LIVE=/etc/letsencrypt/live/$$MAIL_HOST
+
+        # 复制给网关：网关以 uid 1000 运行，读不了 root 专属的 letsencrypt 目录
+        publish() {
+          cp -L "$$LIVE/fullchain.pem" /certs/fullchain.pem.tmp
+          cp -L "$$LIVE/privkey.pem" /certs/privkey.pem.tmp
+          chown 1000:1000 /certs/*.tmp
+          chmod 644 /certs/fullchain.pem.tmp
+          chmod 600 /certs/privkey.pem.tmp
+          mv /certs/privkey.pem.tmp /certs/privkey.pem
+          mv /certs/fullchain.pem.tmp /certs/fullchain.pem
+          echo "[certbot] certificate published for $$MAIL_HOST"
+        }
+
+        if [ ! -f "$$LIVE/fullchain.pem" ]; then
+          if [ -n "$$ACME_EMAIL" ]; then ACCOUNT="-m $$ACME_EMAIL"; else ACCOUNT="--register-unsafely-without-email"; fi
+          certbot certonly --non-interactive --agree-tos $$ACCOUNT \
+            --dns-cloudflare --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini \
+            --dns-cloudflare-propagation-seconds 30 -d "$$MAIL_HOST"
+        fi
+        publish
+
+        while :; do
+          sleep 43200 & wait $$!
+          certbot renew --non-interactive --quiet --deploy-hook "touch /tmp/renewed" || true
+          if [ -f /tmp/renewed ]; then rm -f /tmp/renewed; publish; fi
+        done
+    logging: *logging
+
+  # 可选：自动拉取新版网关镜像。启用：docker compose --profile autoupdate up -d
+  watchtower:
+    image: containrrr/watchtower:latest
+    container_name: cloud-mail-watchtower
+    restart: unless-stopped
+    profiles: ["autoupdate"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+      WATCHTOWER_POLL_INTERVAL: "21600"
+    logging: *logging
+
+volumes:
+  letsencrypt:
+  certs:

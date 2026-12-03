@@ -100,16 +100,15 @@ npm run deploy    # 构建并部署
 
 ### 可选：IMAP / SMTP 网关
 
+网关镜像由 GitHub Actions 自动构建（`ghcr.io/jas0n0ss/cloud-mail-gateway`），证书由 compose 里的 certbot 容器通过 Cloudflare DNS 验证自动申请和续期。服务器上只需要 Docker：
+
 ```bash
 cd gateway
-cp .env.example .env    # 改成你的域名
-sudo certbot certonly --dns-cloudflare \
-  --dns-cloudflare-credentials /root/.secrets/cloudflare.ini -d imap.msfts.org
-sudo ./sync-cert.sh     # 把证书复制给容器
-docker compose up -d --build
+cp .env.example .env    # 填 MAIL_HOST、CLOUD_MAIL_URL、CF_API_TOKEN
+docker compose up -d
 ```
 
-Cloudflare API 令牌、防火墙、证书续期、WAF 放行等完整步骤见 [DEPLOY.md 第 7 节](DEPLOY.md#7-imap--smtp-网关outlook手机邮件-app)。
+DNS、防火墙、API 令牌权限、WAF 放行等完整步骤见 [DEPLOY.md 第 7 节](DEPLOY.md#7-imap--smtp-网关outlook手机邮件-app)。
 
 ## 文档
 

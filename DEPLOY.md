@@ -496,7 +496,7 @@ flowchart LR
 
 ### 7.3 用 Docker Compose 部署
 
-`gateway/` 里有现成的 `Dockerfile`、`docker-compose.yml` 和 `.env.example`，换成自己的域名就能用。下面以 `imap.msfts.org` 为例。
+`gateway/docker-compose.yml` 包含三个容器：网关、负责申请和续期证书的 certbot、可选的 watchtower（自动更新镜像）。准备好 DNS、防火墙和一个 Cloudflare API 令牌，填好 `.env` 后 `docker compose up -d` 就能跑起来。下面以 `imap.msfts.org` 为例。
 
 #### 第 1 步：DNS 与防火墙
 
@@ -509,96 +509,74 @@ RHEL / Rocky / Alma 系统用 firewalld：
 sudo firewall-cmd --permanent --add-port={993,465,587}/tcp && sudo firewall-cmd --reload
 ```
 
-#### 第 2 步：拉取代码
+#### 第 2 步：准备 compose 文件
+
+网关镜像由 GitHub Actions 自动构建，发布在 `ghcr.io/jas0n0ss/cloud-mail-gateway`（`linux/amd64` 和 `linux/arm64`），服务器上不用装 Node，也不用自己构建。只需要 `gateway/` 里的两个文件：
 
 ```bash
-git clone https://github.com/Jas0n0ss/cloud-mail.git
-cd cloud-mail/gateway
+mkdir -p ~/cloud-mail-gateway && cd ~/cloud-mail-gateway
+git clone --depth 1 https://github.com/Jas0n0ss/cloud-mail.git /tmp/cloud-mail
+cp /tmp/cloud-mail/gateway/docker-compose.yml /tmp/cloud-mail/gateway/.env.example . && rm -rf /tmp/cloud-mail
 cp .env.example .env
 ```
 
-`.env` 只有两项：
+已经克隆过整个仓库的话，直接在 `cloud-mail/gateway` 目录操作即可。
 
-| 变量 | 示例 | 说明 |
-| --- | --- | --- |
-| `MAIL_HOST` | `imap.msfts.org` | 网关主机名，也是证书的域名 |
-| `CLOUD_MAIL_URL` | `https://mail.msfts.org` | Cloud-Mail 网页地址 |
+> 仓库是私有的，镜像默认也是私有的。服务器拉镜像前先登录：`echo <GitHub 令牌> | docker login ghcr.io -u <GitHub 用户名> --password-stdin`，令牌只需要 `read:packages` 权限。想让别人免登录使用，到 GitHub 个人主页 → Packages → cloud-mail-gateway → Package settings，把可见性改成 Public。
 
-#### 第 3 步：用 Cloudflare DNS 验证申请证书
+#### 第 3 步：创建 Cloudflare API 令牌
 
-certbot 通过 Cloudflare API 临时写一条 `_acme-challenge` TXT 记录来证明域名归属，服务器不用开放 80 端口，续期也走同样的方式。
+证书由 compose 里的 certbot 容器通过 Cloudflare DNS 验证申请：它临时写一条 `_acme-challenge` TXT 记录来证明域名归属，不需要开放 80 端口，续期也走同样的方式。
 
-**1. 创建 API 令牌。** Cloudflare 后台「我的个人资料 → API 令牌 → 创建令牌 → 创建自定义令牌」：
+Cloudflare 后台「我的个人资料 → API 令牌 → 创建令牌 → 创建自定义令牌」：
 
 | 类型 | 资源 | 权限 |
 | --- | --- | --- |
 | 区域 | 区域 | 读取 |
 | 区域 | DNS | 编辑 |
 
-区域资源选「包括 → 特定区域 → msfts.org」。两项权限缺一不可：只有「区域：读取」时，certbot 能找到区域，但写 TXT 记录会报 `10000 Authentication error`。
+区域资源选「包括 → 特定区域 → msfts.org」。两项缺一不可：只有「区域：读取」时，certbot 能找到区域，但写 TXT 记录会报 `10000 Authentication error`。
 
-**2. 安装 certbot 和 Cloudflare 插件。**
-
-```bash
-# RHEL / Rocky / Alma 9
-sudo dnf install -y epel-release
-sudo dnf install -y certbot python3-certbot-dns-cloudflare
-
-# Debian / Ubuntu
-sudo apt install -y certbot python3-certbot-dns-cloudflare
-```
-
-**3. 保存令牌。** 下面的命令会提示粘贴令牌，输入不回显，也不会留在 shell 历史里：
+自检令牌权限（在任意装了 curl 的机器上运行，按提示粘贴令牌，不回显）：
 
 ```bash
-read -rsp "Cloudflare API Token: " T && echo \
-  && sudo mkdir -p /root/.secrets \
-  && echo "dns_cloudflare_api_token = $T" | sudo tee /root/.secrets/cloudflare.ini >/dev/null \
-  && sudo chmod 600 /root/.secrets/cloudflare.ini && unset T
-```
-
-**4. 检查令牌权限（可选，出错时用）。**
-
-```bash
-T=$(sudo awk -F'= *' '{print $2}' /root/.secrets/cloudflare.ini | tr -d '[:space:]')
+read -rsp "Cloudflare API Token: " T && echo
 Z=$(curl -s "https://api.cloudflare.com/client/v4/zones?name=msfts.org" -H "Authorization: Bearer $T" | grep -o '"id":"[a-f0-9]*"' | head -1 | cut -d'"' -f4)
 echo "zone: ${Z:-读取失败}"
 curl -s "https://api.cloudflare.com/client/v4/zones/$Z/dns_records?per_page=1" -H "Authorization: Bearer $T" | grep -o '"success":[a-z]*'
 unset T Z
 ```
 
-输出 `zone: <一串 ID>` 和 `"success":true` 说明两项权限都在。`zone` 读取失败是缺「区域：读取」或区域范围不对；`"success":false` 是缺「DNS：编辑」。修改令牌权限后令牌值不变，不用重新保存。
+输出 `zone: <一串 ID>` 和 `"success":true` 说明权限齐全。`zone` 读取失败是缺「区域：读取」或区域范围不对；`"success":false` 是缺「DNS：编辑」。
 
-**5. 申请证书。**
+#### 第 4 步：填写 .env 并启动
 
-```bash
-sudo certbot certonly --dns-cloudflare \
-  --dns-cloudflare-credentials /root/.secrets/cloudflare.ini \
-  --dns-cloudflare-propagation-seconds 30 \
-  -d imap.msfts.org
-```
+`.env`：
 
-**6. 把证书交给容器。** `/etc/letsencrypt` 只有 root 能读，而容器以非 root 的 `node` 用户运行，直接挂载会报 `EACCES: permission denied`。`sync-cert.sh` 会把证书复制到 `gateway/certs/` 并改成容器可读：
+| 变量 | 示例 | 说明 |
+| --- | --- | --- |
+| `MAIL_HOST` | `imap.msfts.org` | 网关主机名，也是证书的域名 |
+| `CLOUD_MAIL_URL` | `https://mail.msfts.org` | Cloud-Mail 网页地址 |
+| `CF_API_TOKEN` | | 第 3 步创建的令牌 |
+| `ACME_EMAIL` | 可留空 | Let's Encrypt 账号邮箱，接收到期提醒 |
+| `GATEWAY_IMAGE` | 可留空 | 指定镜像或版本，默认 `ghcr.io/jas0n0ss/cloud-mail-gateway:latest` |
 
-```bash
-sudo ./sync-cert.sh
-```
-
-#### 第 4 步：启动
-
-在 `gateway/` 目录：
+`.env` 里有令牌，限制好权限：
 
 ```bash
-docker compose up -d --build
+chmod 600 .env
+docker compose up -d
 docker compose logs -f
 ```
 
-日志出现下面三行即启动成功：
+首次启动约一分钟：certbot 申请证书，网关等证书出现后再开始监听。日志里依次出现下面几行即成功：
 
 ```text
-[imap] listening on 0.0.0.0:1993 (TLS)
-[smtp] listening on 0.0.0.0:1465 (TLS)
-[smtp] listening on 0.0.0.0:1587 (STARTTLS)
+cloud-mail-gateway  | [gateway] waiting for certificate /certs/fullchain.pem ...
+cloud-mail-certbot  | [certbot] certificate published for imap.msfts.org
+cloud-mail-gateway  | [imap] listening on 0.0.0.0:1993 (TLS)
+cloud-mail-gateway  | [smtp] listening on 0.0.0.0:1465 (TLS)
+cloud-mail-gateway  | [smtp] listening on 0.0.0.0:1587 (STARTTLS)
 ```
 
 容器以非 root 用户运行，不能监听 1024 以下的端口，所以内部用 1993 / 1465 / 1587，compose 再映射到主机的 993 / 465 / 587。客户端连的仍然是 993、465、587。
@@ -607,30 +585,55 @@ docker compose logs -f
 
 ```bash
 sudo systemctl enable --now docker containerd
-systemctl is-enabled docker   # 输出 enabled 即可
 ```
 
 从另一台机器验证端口和证书：
 
 ```bash
-openssl s_client -connect imap.msfts.org:993 -servername imap.msfts.org </dev/null 2>/dev/null | grep -E "subject=|issuer=|\* OK"
+openssl s_client -connect imap.msfts.org:993 -servername imap.msfts.org </dev/null 2>/dev/null | grep -E "subject=|issuer="
 ```
 
-#### 第 5 步：证书自动续期
+#### 第 5 步：证书续期与镜像更新
 
-证书 90 天有效，certbot 的定时任务会在到期前 30 天内自动续期，续期同样走 DNS 验证。新证书要重新复制给容器并重启网关，把 `sync-cert.sh` 登记为 deploy hook（在 `gateway/` 目录执行，`$(pwd)` 会展开成绝对路径）：
+**证书续期是自动的。** certbot 容器每 12 小时运行一次 `certbot renew`，证书到期前 30 天内会续期，并把新证书复制给网关；网关每分钟检查一次证书文件，变化后自动重新加载，不用重启，已有连接也不会断。演练一次续期：
+
+```bash
+docker compose exec certbot certbot renew --dry-run
+```
+
+**更新网关镜像。** 手动更新：
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+想自动更新，启用 compose 里的 watchtower（每 6 小时检查一次新镜像，只管网关容器）：
+
+```bash
+docker compose --profile autoupdate up -d
+```
+
+镜像私有时，watchtower 会读取宿主机 `~/.docker/config.json` 里的登录信息，需要另外把它挂进容器，或者把镜像设为 Public。
+
+**镜像标签。** `latest` 跟随 main 分支；每次构建还有 `sha-xxxxxxx`；推送 `gateway-v1.2.3` 形式的 git 标签会生成 `1.2.3` 和 `1.2`。想固定版本时在 `.env` 里设置 `GATEWAY_IMAGE=ghcr.io/jas0n0ss/cloud-mail-gateway:1.2`。
+
+**使用宿主机已有的证书。** 已经在宿主机用 certbot 管理证书时，可以不用 certbot 容器：先 `sudo ./sync-cert.sh` 把证书复制到 `./certs`，再新建 `docker-compose.override.yml`：
+
+```yaml
+services:
+  gateway:
+    volumes: !override
+      - ./certs:/certs:ro
+  certbot:
+    profiles: ["disabled"]
+```
+
+并把 `sync-cert.sh` 登记为宿主机 certbot 的 deploy hook：
 
 ```bash
 printf '#!/bin/sh\nexec %s/sync-cert.sh\n' "$(pwd)" \
   | sudo tee /etc/letsencrypt/renewal-hooks/deploy/cloud-mail-gateway.sh >/dev/null
 sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/cloud-mail-gateway.sh
-```
-
-确认定时任务开着，并演练一次续期：
-
-```bash
-sudo systemctl enable --now certbot-renew.timer   # Debian / Ubuntu 是 certbot.timer
-sudo certbot renew --dry-run
 ```
 
 #### 第 6 步：Worker 侧配置
@@ -695,10 +698,12 @@ curl -s -o /dev/null -D - -H "X-API-Key: cm_test" https://mail.msfts.org/api/aut
 #### 常用运维命令
 
 ```bash
-docker compose ps                 # 查看状态
-docker compose logs -f --tail 100 # 查看日志
-git pull && docker compose up -d --build   # 更新网关
-docker compose restart gateway    # 重启
+docker compose ps                                # 查看状态
+docker compose logs -f --tail 100                # 查看日志
+docker compose logs --tail 50 gateway | grep auth   # 查看登录记录
+docker compose pull && docker compose up -d      # 更新网关镜像
+docker compose restart gateway                   # 重启（同时清除登录失败锁定）
+docker build -t cloud-mail-gateway . && GATEWAY_IMAGE=cloud-mail-gateway docker compose up -d   # 用本地代码构建
 ```
 
 ### 7.4 网关环境变量
@@ -743,16 +748,18 @@ cd gateway && npm install && npm run dev
 
 | 现象 | 原因 | 解决 |
 | --- | --- | --- |
-| certbot standalone 报 `Timeout during connect (likely firewall problem)` | 80 端口被云安全组或防火墙挡住 | 改用第 3 步的 Cloudflare DNS 验证，不需要 80 端口 |
-| certbot DNS 验证报 `10000 Authentication error` | API 令牌缺「区域：DNS：编辑」权限，只能读区域、不能写 TXT 记录 | 编辑令牌补上该权限，用第 3 步第 4 小步的命令自检 |
-| 网关日志 `EACCES: permission denied, open '/etc/letsencrypt/live/...'` | `/etc/letsencrypt` 只有 root 可读，容器以 `node` 用户运行 | 运行 `sudo ./sync-cert.sh` 把证书复制到 `gateway/certs/` |
+| certbot standalone 报 `Timeout during connect (likely firewall problem)` | 80 端口被云安全组或防火墙挡住 | 用 compose 里的 certbot 容器（Cloudflare DNS 验证），不需要 80 端口 |
+| certbot 日志 `10000 Authentication error` | API 令牌缺「区域：DNS：编辑」权限，只能读区域、不能写 TXT 记录 | 编辑令牌补上该权限，用第 3 步的命令自检，然后 `docker compose restart certbot` |
+| 网关一直停在 `waiting for certificate` | certbot 没能申请到证书 | 看 `docker compose logs certbot`，多半是令牌权限或 `MAIL_HOST` 不在令牌的区域范围内 |
+| `docker compose pull` 报 `denied` 或 `unauthorized` | 镜像是私有的 | 先 `docker login ghcr.io`，或把镜像设为 Public（见第 2 步） |
+| 网关日志 `EACCES: permission denied, open '/etc/letsencrypt/live/...'` | `/etc/letsencrypt` 只有 root 可读，容器以 `node` 用户运行 | 当前 compose 由 certbot 容器复制证书并改好权限；用宿主机证书时运行 `sudo ./sync-cert.sh` |
 | 网关日志 `listen EACCES: permission denied 0.0.0.0:993` | 非 root 用户不能监听 1024 以下端口 | 容器内监听 1993 / 1465 / 1587，由 compose 映射，已是默认配置 |
 | 外部连不上 993 / 465 / 587 | 云安全组（如 Azure NSG）或 firewalld 没放行 | 两处都放行入站 TCP 993、465、587 |
 | 客户端提示用户名或密码无效，日志 `password is not a client password (cm_...)` | 填的是网页登录密码 | 到 设置 → 邮件客户端 生成客户端密码，收件和发件两处都换成它 |
 | 日志 `client password rejected by Cloud-Mail` | 客户端密码已吊销或复制不完整 | 重新生成一个 |
 | 日志 `[auth] error ... HTTP 403` | 网关调用 Worker 时被 Cloudflare 质询 | 按第 7 步加 WAF 规则，用验证命令确认返回 401 |
 | 日志 `locked out` 或客户端提示失败次数过多 | 同一 IP 连续失败 5 次，锁定 15 分钟 | 修好原因后 `docker compose restart gateway` 清除锁定 |
-| 客户端同步、下载邮件很慢 | 每封邮件都要经网关请求一次 Worker，Worker 再查好几次 D1，网关、Worker、D1 不在一个地区时延迟会叠加 | 网关已并发下载并缓存登录结果；`wrangler.toml` 开启 `[placement] mode = "smart"` 让 Worker 靠近 D1 运行 |
+| 客户端同步、下载邮件很慢 | 每封邮件都要经网关请求一次 Worker，Worker 再查好几次 D1，网关、Worker、D1 不在一个地区时延迟会叠加 | 网关已并发下载并缓存登录结果，更新到最新镜像；`wrangler.toml` 开启 `[placement] mode = "smart"` 让 Worker 靠近 D1 运行 |
 | 服务器重启后网关没起来 | Docker 服务没设开机启动 | `sudo systemctl enable --now docker containerd` |
 
 查看登录相关日志：
