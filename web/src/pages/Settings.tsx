@@ -1422,7 +1422,7 @@ function MailClients() {
         <Row
           first
           label="iPhone / iPad / Mac"
-          hint="下载描述文件后，在「设置 → 已下载的描述文件」中安装，按提示输入客户端密码"
+          hint="下载描述文件后，在「设置 → 已下载的描述文件」中安装，按提示输入客户端密码。用描述文件就不用看下面的手动步骤"
         >
           <button
             className="btn !h-7"
@@ -1432,9 +1432,9 @@ function MailClients() {
             下载描述文件
           </button>
         </Row>
-        <Row label="Outlook（Windows、Mac、iOS、Android）" hint="添加账户 → 输入邮箱地址 → 选择 IMAP → 填入上面的服务器设置和客户端密码" />
-        <Row label="Gmail App、Thunderbird 等" hint="选择「其他 / IMAP」账户，输入邮箱地址后通常会自动识别服务器" />
       </Group>
+
+      <ClientGuide host={host} username={data.username} ports={data.ports} />
 
       <Group title="说明">
         <div className="space-y-1.5 p-4 text-[13px] text-fg-2">
@@ -1460,6 +1460,95 @@ function MailClients() {
         </button>
       </Modal>
     </>
+  );
+}
+
+type GuideKey = 'ios' | 'mac' | 'outlook' | 'outlook-mobile' | 'gmail' | 'thunderbird';
+
+function ClientGuide({ host, username, ports }: { host: string; username: string; ports: ClientConfig['ports'] }) {
+  const [tab, setTab] = useState<GuideKey>('ios');
+  const imap = `${host}，端口 ${ports.imap}，SSL/TLS`;
+  const smtp = `${host}，端口 ${ports.smtp}，SSL/TLS（或 ${ports.submission}，STARTTLS）`;
+  const B = ({ children }: { children: ReactNode }) => <b className="font-medium text-fg">{children}</b>;
+  const M = ({ children }: { children: ReactNode }) => <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[12px] text-fg">{children}</code>;
+
+  const guides: Record<GuideKey, { label: string; steps: ReactNode[]; note?: ReactNode }> = {
+    ios: {
+      label: 'iPhone / iPad',
+      steps: [
+        <>打开 <B>设置 → App → 邮件 → 邮件账户 → 添加账户</B>，选 <B>其他 → 添加邮件账户</B>。iOS 17 及更早版本在 <B>设置 → 邮件 → 账户</B>。</>,
+        <>姓名随意，电子邮件填 <M>{username}</M>，密码填客户端密码，点 <B>下一页</B>。</>,
+        <>顶部选 <B>IMAP</B>。收件服务器和发件服务器的主机名都填 <M>{host}</M>，用户名都填 <M>{username}</M>，密码都填客户端密码。</>,
+        <>点 <B>下一页</B>，验证通过后保存。iOS 会自动使用 SSL，端口不用改。</>,
+      ],
+    },
+    mac: {
+      label: 'Mac 邮件',
+      steps: [
+        <>打开 <B>邮件 → 添加账户</B>，选 <B>其他邮件账户</B>，点 <B>继续</B>。</>,
+        <>填姓名、电子邮件 <M>{username}</M> 和客户端密码，点 <B>登录</B>。</>,
+        <>提示「无法验证账户名或密码」时会展开更多选项：账户类型选 <B>IMAP</B>，收件服务器和发件服务器都填 <M>{host}</M>，用户名填 <M>{username}</M>。</>,
+        <>点 <B>登录</B> 完成。如果仍失败，到 <B>邮件 → 设置 → 账户 → 服务器设置</B>，取消「自动管理连接设置」，收件端口填 {ports.imap}、发件端口填 {ports.smtp}，都勾选 TLS/SSL。</>,
+      ],
+    },
+    outlook: {
+      label: 'Outlook 电脑版',
+      steps: [
+        <>新版 Outlook（Windows / Mac）：<B>设置 → 账户 → 添加账户</B>；经典版 Outlook：<B>文件 → 添加账户</B>。</>,
+        <>输入 <M>{username}</M>。经典版点 <B>高级选项</B>，勾选 <B>让我手动设置我的账户</B>，再点 <B>连接</B>。</>,
+        <>账户类型选 <B>IMAP</B>。</>,
+        <>收件服务器 <M>{host}</M>，端口 {ports.imap}，加密方式 <B>SSL/TLS</B>；发件服务器 <M>{host}</M>，端口 {ports.smtp}，加密方式 <B>SSL/TLS</B>。</>,
+        <>密码填客户端密码，点 <B>连接</B>。</>,
+      ],
+      note: <>新版 Outlook 可能提示账户会通过 Microsoft 云同步，这是 Outlook 自身的机制，选继续即可。</>,
+    },
+    'outlook-mobile': {
+      label: 'Outlook 手机版',
+      steps: [
+        <>打开 Outlook，点左上角头像 → <B>添加账户</B>（加号图标）→ <B>添加电子邮件账户</B>。</>,
+        <>输入 <M>{username}</M>，点 <B>继续</B>；如果出现账户类型列表，选 <B>IMAP</B>（可能在「手动设置账户」里）。</>,
+        <>打开 <B>高级设置</B>：IMAP 主机名 <M>{host}</M>、SMTP 主机名 <M>{host}</M>，用户名都填 <M>{username}</M>，密码都填客户端密码。</>,
+        <>点右上角 <B>✓</B> 完成。</>,
+      ],
+    },
+    gmail: {
+      label: 'Gmail App',
+      steps: [
+        <>Gmail App 点头像 → <B>添加另一个账号</B> → <B>其他</B>。</>,
+        <>输入 <M>{username}</M>，选 <B>手动设置</B>，类型选 <B>个人（IMAP）</B>。</>,
+        <>密码填客户端密码。接收服务器填 <M>{host}</M>，端口 {ports.imap}，安全类型 <B>SSL/TLS</B>。</>,
+        <>外发服务器填 <M>{host}</M>，端口 {ports.smtp}，安全类型 <B>SSL/TLS</B>，开启「需要登录」，用户名和密码同上。</>,
+      ],
+      note: <>iOS 版 Gmail App 不支持添加 IMAP 账户，iPhone 请用自带的邮件或 Outlook。</>,
+    },
+    thunderbird: {
+      label: 'Thunderbird',
+      steps: [
+        <>打开 <B>账户设置 → 账户操作 → 添加邮件账户</B>。</>,
+        <>填姓名、电子邮件 <M>{username}</M> 和客户端密码，点 <B>继续</B>。</>,
+        <>Thunderbird 会自动找到 <M>{host}</M> 的 IMAP 和 SMTP 设置，确认后点 <B>完成</B>。</>,
+      ],
+      note: <>没有自动识别时点「手动配置」，按上面「服务器设置」填写。</>,
+    },
+  };
+  const g = guides[tab];
+
+  return (
+    <Group title="手动添加步骤" desc="以下步骤中的「客户端密码」指上面生成的密码，不是网页登录密码">
+      <div className="scroll overflow-x-auto px-4 pt-4">
+        <Segmented value={tab} onChange={setTab} options={(Object.keys(guides) as GuideKey[]).map((k) => ({ value: k, label: guides[k].label }))} />
+      </div>
+      <ol className="list-decimal space-y-2 py-4 pl-9 pr-4 text-[13px] leading-relaxed text-fg-2 marker:text-fg-3">
+        {g.steps.map((step, i) => (
+          <li key={i}>{step}</li>
+        ))}
+      </ol>
+      <div className="border-t border-line px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">
+        <div>收件（IMAP）：{imap}</div>
+        <div>发件（SMTP）：{smtp}，需要身份验证</div>
+        {g.note && <div className="mt-1.5">{g.note}</div>}
+      </div>
+    </Group>
   );
 }
 

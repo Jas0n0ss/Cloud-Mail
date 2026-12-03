@@ -603,6 +603,13 @@ docker compose logs -f
 
 容器以非 root 用户运行，不能监听 1024 以下的端口，所以内部用 1993 / 1465 / 1587，compose 再映射到主机的 993 / 465 / 587。客户端连的仍然是 993、465、587。
 
+开机自启：compose 里已设置 `restart: unless-stopped`，只要 Docker 服务本身开机启动，网关就会随系统自动起来：
+
+```bash
+sudo systemctl enable --now docker containerd
+systemctl is-enabled docker   # 输出 enabled 即可
+```
+
 从另一台机器验证端口和证书：
 
 ```bash
