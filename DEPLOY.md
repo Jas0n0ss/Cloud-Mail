@@ -642,13 +642,19 @@ sudo certbot renew --dry-run
 
 站点开了 Bot Fight Mode、「I'm Under Attack」或对 `/api/*` 的质询规则时，网关的请求会被拦下，日志里是 `HTTP 403`，响应头带 `cf-mitigated: challenge`。
 
-在 Security → WAF → 自定义规则 新建一条：
+在 Security → WAF → 自定义规则 新建一条，点「编辑表达式」粘贴：
 
-| 项 | 值 |
-| --- | --- |
-| 条件 | URI 路径 以 `/api/sync/` 开头，**或** URI 路径 等于 `/api/auth/me` |
-| 并且 | 请求头 `X-API-Key` 存在 |
-| 操作 | 跳过（Skip），勾选所有剩余自定义规则、速率限制、托管规则、超级 Bot Fight Mode |
+```text
+(
+  (starts_with(http.request.uri.path, "/api/sync/") or http.request.uri.path eq "/api/auth/me")
+  and len(http.request.headers["x-api-key"]) > 0
+)
+or starts_with(http.request.uri.path, "/.well-known/autoconfig/")
+or http.request.uri.path eq "/mail/config-v1.1.xml"
+or starts_with(lower(http.request.uri.path), "/autodiscover/")
+```
+
+操作选「跳过」（Skip），勾选所有剩余自定义规则、速率限制规则、托管规则和超级 Bot Fight Mode。前半段放行带 API Key 的网关请求，后半段放行 Thunderbird / Outlook 的自动配置请求，这几个地址只返回服务器主机名和端口，不含敏感信息。
 
 普通的 Bot Fight Mode 不能被规则跳过，开着的话需要关掉。
 
