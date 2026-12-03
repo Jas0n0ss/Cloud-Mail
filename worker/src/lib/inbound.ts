@@ -77,7 +77,8 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env, ct
   if (dup) return;
 
   const { year, month } = yearMonth(ts);
-  const rawKey = `emails/${year}/${month}/${fileKeySafeMsgId(messageIdHeader)}.eml`;
+  // 带上本条记录的 id：同一封信投到多个邮箱时各存一份，删除一份不影响其他
+  const rawKey = `emails/${year}/${month}/${fileKeySafeMsgId(messageIdHeader)}-${id}.eml`;
   await env.BUCKET.put(rawKey, raw, { httpMetadata: { contentType: 'message/rfc822' } });
 
   const from = flatten(parsed.from)[0] || { name: '', address: message.from.toLowerCase() };
@@ -89,7 +90,8 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env, ct
   const references = parseReferences(parsed.references);
   const text = parsed.text || (parsed.html ? htmlToText(parsed.html) : '');
   const html = parsed.html || null;
-  const receivedAt = parsed.date ? Date.parse(parsed.date) || ts : ts;
+  // 和 Outlook 一样按实际收到的时间排序；Date 头由发件人填写，写成未来时间就能一直置顶
+  const receivedAt = ts;
   const headers = (parsed.headers || []).map((h) => ({ key: h.key, value: h.value }));
   const auth = parseAuthResults(headers);
   const verdict = await evaluateInbound(env, mailbox.user_id || "", from, auth, headers).catch((e) => {

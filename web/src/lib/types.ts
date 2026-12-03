@@ -39,6 +39,8 @@ export interface Thread {
   ai_priority: string | null;
   ai_is_spam: boolean;
   spam_reason: string | null;
+  /** 线程详情接口返回：发件人可信或已关闭拦截时为 true */
+  images_allowed?: boolean;
   ai_summary: string | null;
   ai_todos: string[];
   last_message_at: number;

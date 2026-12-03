@@ -17,9 +17,11 @@ export interface JunkSettings {
   trustContacts: boolean;
   /** 垃圾邮件超过 N 天自动移到垃圾箱，0 = 不清理 */
   purgeDays: number;
+  /** 阻止外部图片（防追踪像素），安全发件人和发过信的联系人除外 */
+  blockImages: boolean;
 }
 
-export const DEFAULT_JUNK: JunkSettings = { level: 'standard', trustContacts: true, purgeDays: 30 };
+export const DEFAULT_JUNK: JunkSettings = { level: 'standard', trustContacts: true, purgeDays: 30, blockImages: true };
 
 export interface AuthResults {
   spf?: string;
@@ -43,6 +45,7 @@ export async function saveJunkSettings(env: Env, userId: string, s: Partial<Junk
     level: s.level && ['off', 'standard', 'strict'].includes(s.level) ? s.level : cur.level,
     trustContacts: typeof s.trustContacts === 'boolean' ? s.trustContacts : cur.trustContacts,
     purgeDays: typeof s.purgeDays === 'number' && s.purgeDays >= 0 ? Math.min(365, Math.floor(s.purgeDays)) : cur.purgeDays,
+    blockImages: typeof s.blockImages === 'boolean' ? s.blockImages : cur.blockImages,
   };
   await setSetting(env, `junk:${userId}`, JSON.stringify(next));
   return next;
@@ -54,10 +57,8 @@ export function parseAuthResults(headers: { key: string; value: string }[]): Aut
   const pick = (k: keyof AuthResults, v: string) => {
     if (!out[k]) out[k] = v.toLowerCase();
   };
-  const ordered = [
-    ...headers.filter((h) => h.key.toLowerCase() === 'authentication-results'),
-    ...headers.filter((h) => h.key.toLowerCase() === 'arc-authentication-results'),
-  ];
+  // 按邮件头原始顺序取：接收方服务器的结果加在最上面，发件人自己写进去的伪造结果只会在它下面
+  const ordered = headers.filter((h) => ['authentication-results', 'arc-authentication-results'].includes(h.key.toLowerCase()));
   for (const h of ordered) {
     for (const m of h.value.matchAll(/\b(spf|dkim|dmarc)\s*=\s*([a-z]+)/gi)) pick(m[1].toLowerCase() as keyof AuthResults, m[2]);
   }
@@ -118,30 +119,22 @@ export async function evaluateInbound(
   auth: AuthResults,
   headers: { key: string; value: string }[],
 ): Promise<JunkVerdict> {
-  const rules = await listRules(env, userId);
+  const [rules, settings] = await Promise.all([listRules(env, userId), getJunkSettings(env, userId)]);
   const addr = from.address.toLowerCase();
   // 拦截名单优先于一切（与 Outlook 一致：拦截的发件人始终进入垃圾邮件）
   const blocked = rules.find((r) => r.kind === 'block' && matches(r.pattern, addr));
   if (blocked) return { spam: true, reason: `发件人在拦截名单中（${blocked.pattern}）` };
+  // DMARC 失败说明发件地址是仿冒的，冒充安全发件人或联系人也不能放行
+  if (settings.level !== 'off' && auth.dmarc === 'fail') return { spam: true, reason: '发件人验证失败（DMARC 未通过），可能是仿冒邮件' };
   if (rules.some((r) => r.kind === 'safe' && matches(r.pattern, addr))) return { spam: false, reason: null };
-
-  const settings = await getJunkSettings(env, userId);
   if (settings.level === 'off') return { spam: false, reason: null };
 
-  if (settings.trustContacts) {
-    const sent = await env.DB.prepare(
-      `SELECT 1 FROM messages WHERE user_id = ? AND direction = 'outbound' AND status = 'sent' AND (to_addrs LIKE ? OR cc_addrs LIKE ?) LIMIT 1`,
-    )
-      .bind(userId, `%"${addr}"%`, `%"${addr}"%`)
-      .first();
-    if (sent) return { spam: false, reason: null };
-  }
+  if (settings.trustContacts && (await hasWrittenTo(env, userId, addr))) return { spam: false, reason: null };
 
   const header = (k: string) => headers.find((h) => h.key.toLowerCase() === k)?.value || '';
   if (/^\s*yes/i.test(header('x-spam-flag')) || /^\s*yes/i.test(header('x-spam-status'))) {
     return { spam: true, reason: '上游服务器已标记为垃圾邮件' };
   }
-  if (auth.dmarc === 'fail') return { spam: true, reason: '发件人验证失败（DMARC 未通过），可能是仿冒邮件' };
   if (auth.spf === 'fail' && auth.dkim !== 'pass') return { spam: true, reason: '发件人验证失败（SPF 未通过且没有有效 DKIM 签名）' };
 
   if (settings.level === 'strict') {
@@ -150,6 +143,26 @@ export async function evaluateInbound(
     if (nameAddr && nameAddr[0].toLowerCase() !== addr) return { spam: true, reason: `严格模式：显示名称中的地址（${nameAddr[0]}）与实际发件地址不一致` };
   }
   return { spam: false, reason: null };
+}
+
+async function hasWrittenTo(env: Env, userId: string, addr: string): Promise<boolean> {
+  const row = await env.DB.prepare(
+    `SELECT 1 FROM messages WHERE user_id = ? AND direction = 'outbound' AND status = 'sent' AND (to_addrs LIKE ? OR cc_addrs LIKE ?) LIMIT 1`,
+  )
+    .bind(userId, `%"${addr}"%`, `%"${addr}"%`)
+    .first();
+  return !!row;
+}
+
+/** 阅读时能否直接加载外部图片：关闭了拦截，或者每个发件人都是安全发件人 / 发过信的联系人（同 Outlook） */
+export async function imagesAllowed(env: Env, userId: string, senders: string[]): Promise<boolean> {
+  const [rules, settings] = await Promise.all([listRules(env, userId), getJunkSettings(env, userId)]);
+  if (!settings.blockImages) return true;
+  for (const addr of senders) {
+    if (rules.some((r) => r.kind === 'safe' && matches(r.pattern, addr))) continue;
+    if (!(await hasWrittenTo(env, userId, addr))) return false;
+  }
+  return true;
 }
 
 /** 线程里的外部发件人地址（用于一键拦截 / 信任） */

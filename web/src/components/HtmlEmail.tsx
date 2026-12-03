@@ -15,6 +15,7 @@ export default function HtmlEmail({
   dark,
   adapt,
   safe = false,
+  blockImages = false,
   showQuotes,
   cidMap,
   onHasQuotes,
@@ -24,6 +25,8 @@ export default function HtmlEmail({
   adapt: boolean;
   /** 安全模式（垃圾邮件）：禁用所有链接与外部图片，只保留内嵌图片 */
   safe?: boolean;
+  /** 只阻止外部图片、字体和样式（防追踪），链接照常可点 */
+  blockImages?: boolean;
   showQuotes: boolean;
   cidMap: Record<string, string>;
   onHasQuotes?: (v: boolean) => void;
@@ -55,6 +58,7 @@ export default function HtmlEmail({
 
   const doc = useMemo(() => {
     const darkAdapt = dark && adapt;
+    const noRemote = safe || blockImages;
     const css = `
       html, body { margin: 0; padding: 0; }
       body { font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Helvetica Neue', sans-serif;
@@ -63,7 +67,8 @@ export default function HtmlEmail({
       table { max-width: 100% !important; }
       pre, code { white-space: pre-wrap; font-family: 'SF Mono', Menlo, monospace; line-height: 1.65; }
       a { color: #0066cc; }
-      ${safe ? 'a { pointer-events: none; cursor: default; color: inherit; text-decoration: underline dotted; } img:not([src^="blob:"]):not([src^="data:"]) { display: none !important; }' : ''}
+      ${safe ? 'a { pointer-events: none; cursor: default; color: inherit; text-decoration: underline dotted; }' : ''}
+      ${noRemote ? 'img:not([src^="blob:"]):not([src^="data:"]) { display: none !important; }' : ''}
       ${showQuotes ? '' : `${QUOTE_SELECTORS.join(',')} { display: none !important; }`}
       ${
         darkAdapt
@@ -76,8 +81,8 @@ export default function HtmlEmail({
             : ''
       }
     `;
-    return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${safe ? 'data: blob:' : '* data: blob:'}; style-src 'unsafe-inline'${safe ? '' : ' *'}; font-src ${safe ? 'data:' : '* data:'}; media-src ${safe ? 'data: blob:' : '* data: blob:'};"><base target="_blank"><style>${css}</style></head><body>${clean}</body></html>`;
-  }, [clean, dark, adapt, showQuotes, safe]);
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${noRemote ? 'data: blob:' : '* data: blob:'}; style-src 'unsafe-inline'${noRemote ? '' : ' *'}; font-src ${noRemote ? 'data:' : '* data:'}; media-src ${noRemote ? 'data: blob:' : '* data: blob:'};"><meta name="referrer" content="no-referrer"><base target="_blank"><style>${css}</style></head><body>${clean}</body></html>`;
+  }, [clean, dark, adapt, showQuotes, safe, blockImages]);
 
   useEffect(() => {
     const iframe = ref.current;

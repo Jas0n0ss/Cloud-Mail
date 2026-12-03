@@ -34,6 +34,7 @@ import {
   ReplyAll,
   Send,
   ShieldAlert,
+  ImageOff,
   ShieldBan,
   ShieldCheck,
   Sparkles,
@@ -78,11 +79,14 @@ export default function Reader({ threadId, folder }: { threadId: string; folder:
   const [preview, setPreview] = useState<PreviewFile | null>(null);
   // 垃圾邮件默认禁用链接与图片，确认安全后可手动开启
   const [unsafeShown, setUnsafeShown] = useState(false);
+  // 非可信发件人的外部图片默认不加载（防追踪），同 Outlook
+  const [imagesShown, setImagesShown] = useState(false);
   const [aiSpamHint, setAiSpamHint] = useState(false);
   const [translation, setTranslation] = useState<{ loading: boolean; text?: string; label?: string } | null>(null);
   const [immersive, setImmersive] = useState<Message | null>(null);
   useEffect(() => {
     setUnsafeShown(false);
+    setImagesShown(false);
     setAiSpamHint(false);
     setTranslation(null);
   }, [threadId]);
@@ -120,6 +124,23 @@ export default function Reader({ threadId, folder }: { threadId: string; folder:
   }, [load]);
 
   const ownAddresses = useMemo(() => new Set([...mailboxes.map((m) => m.address), user?.email || '']), [mailboxes, user]);
+  const hasRemoteImages = useMemo(
+    () => messages.some((m) => m.body_html && /\b(?:src|background)\s*=\s*["']?\s*(?:https?:)?\/\/|url\(\s*["']?\s*(?:https?:)?\/\//i.test(m.body_html)),
+    [messages],
+  );
+  const imagesBlocked = !!thread && !thread.ai_is_spam && thread.images_allowed === false && !imagesShown && hasRemoteImages;
+  const remoteSender = messages.find((m) => m.direction === 'inbound' && !ownAddresses.has(m.from.address))?.from.address;
+
+  async function trustImages() {
+    if (!remoteSender) return;
+    try {
+      await api.post('/settings/sender-rules', { kind: 'safe', pattern: remoteSender });
+      setImagesShown(true);
+      toast(`已将 ${remoteSender} 加入安全发件人`, 'success');
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
 
   async function patch(body: Record<string, unknown>, msg?: string, leave = false) {
     try {
@@ -468,6 +489,20 @@ export default function Reader({ threadId, folder }: { threadId: string; folder:
               </div>
             </div>
           )}
+          {imagesBlocked && (
+            <div className="anim-fade t-footnote mb-4 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl bg-surface-2 px-3 py-2 text-fg-2">
+              <ImageOff size={14} className="flex-none text-fg-3" />
+              <span className="flex-1">为保护隐私，已阻止下载这封邮件中的外部图片。</span>
+              <button className="btn btn-ghost !h-6 !px-2" onClick={() => setImagesShown(true)}>
+                显示图片
+              </button>
+              {remoteSender && (
+                <button className="btn btn-ghost !h-6 !px-2" onClick={trustImages}>
+                  始终显示来自此发件人的图片
+                </button>
+              )}
+            </div>
+          )}
           {aiSpamHint && !thread.ai_is_spam && (
             <div className="anim-fade t-footnote mb-4 flex items-center gap-2 rounded-xl bg-amber/10 px-3 py-2 text-fg-2">
               <OctagonAlert size={14} className="flex-none text-amber" />
@@ -540,6 +575,7 @@ export default function Reader({ threadId, folder }: { threadId: string; folder:
                 dark={dark}
                 adapt={adapt}
                 safe={thread.ai_is_spam && !unsafeShown}
+                blockImages={imagesBlocked}
                 subject={thread.subject}
                 own={ownAddresses}
                 starred={thread.is_starred}
@@ -635,6 +671,7 @@ function MessageCard({
   dark,
   adapt,
   safe,
+  blockImages,
   subject,
   own,
   starred,
@@ -643,6 +680,7 @@ function MessageCard({
   onReply,
   onPreview,
 }: {
+  blockImages: boolean;
   m: Message;
   expanded: boolean;
   onToggle: () => void;
@@ -855,7 +893,7 @@ function MessageCard({
           </div>
         )}
         {m.body_html ? (
-          <HtmlEmail html={m.body_html} dark={dark} adapt={effAdapt} safe={safe} showQuotes={showQuotes} cidMap={cidMap} onHasQuotes={setHasQuotes} />
+          <HtmlEmail html={m.body_html} dark={dark} adapt={effAdapt} safe={safe} blockImages={blockImages} showQuotes={showQuotes} cidMap={cidMap} onHasQuotes={setHasQuotes} />
         ) : (
           <PlainBody text={m.body_text || ''} safe={safe} showQuotes={showQuotes} onHasQuotes={setHasQuotes} />
         )}

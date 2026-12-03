@@ -46,14 +46,14 @@ const PRIORITY: Record<string, { label: string; cls: string }> = {
 export default function MailPage({ folder, threadId }: { folder: Folder; threadId: string | null }) {
   return (
     <div className="flex h-full min-h-0">
-      <div className={`flex min-h-0 w-full flex-col bg-list lg:w-[380px] lg:flex-none xl:w-[420px] hairline-r ${threadId ? 'hidden lg:flex' : 'flex'}`}>
+      <div className={`relative flex min-h-0 w-full flex-col bg-list lg:w-[380px] lg:flex-none xl:w-[420px] hairline-r ${threadId ? 'hidden lg:flex' : 'flex'}`}>
         {folder === 'drafts' ? <DraftList /> : <ThreadList folder={folder} selectedId={threadId} />}
       </div>
       <div className={`min-w-0 flex-1 ${threadId ? 'flex' : 'hidden lg:flex'}`}>
         {threadId ? (
           <Reader key={threadId} threadId={threadId} folder={folder} />
         ) : (
-          <Empty icon={<MailIcon size={44} strokeWidth={1.2} />} title="未选择邮件" hint="从左侧列表中选择一个会话进行阅读" />
+          <Empty className="flex-1" icon={<MailIcon size={40} strokeWidth={1.2} />} title="未选择邮件" hint="从左侧列表中选择一个会话进行阅读" />
         )}
       </div>
     </div>
@@ -236,7 +236,8 @@ function ThreadList({ folder, selectedId }: { folder: Folder; selectedId: string
             <Spinner />
           </div>
         ) : !threads.length ? (
-          <Empty icon={<Inbox size={40} strokeWidth={1.2} />} title={query ? '没有匹配的邮件' : '这里空空如也'} hint={folder === 'inbox' ? '配置 Email Routing 后，新邮件会实时出现在这里' : undefined} />
+          // 相对整列居中，和右侧「未选择邮件」处在同一高度
+          <Empty className="pointer-events-none absolute inset-0" icon={<Inbox size={40} strokeWidth={1.2} />} title={query ? '没有匹配的邮件' : '这里空空如也'} hint={folder === 'inbox' ? '配置 Email Routing 后，新邮件会实时出现在这里' : undefined} />
         ) : (
           <ul role="list">
             {threads.map((t) => (
@@ -409,7 +410,7 @@ function DraftList() {
             <Spinner />
           </div>
         ) : !drafts.length ? (
-          <Empty icon={<FileEdit size={40} strokeWidth={1.2} />} title="没有草稿" />
+          <Empty className="pointer-events-none absolute inset-0" icon={<FileEdit size={40} strokeWidth={1.2} />} title="没有草稿" />
         ) : (
           <ul>
             {drafts.map((d) => (

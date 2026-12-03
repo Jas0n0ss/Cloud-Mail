@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { AppEnv, AuthUser, Env } from '../env';
 import { currentUser, HttpError } from '../lib/auth';
 import { accessibleMailboxes, inClause, loadBody, sendableAddresses } from '../lib/db';
-import { addRule, threadSenders } from '../lib/security';
+import { addRule, imagesAllowed, threadSenders } from '../lib/security';
 import { refreshThread } from '../lib/threads';
 import { parseJSON } from '../lib/util';
 
@@ -130,9 +130,13 @@ threads.get('/:id', async (c) => {
           .all<{ message_id: string }>()
       ).results
     : [];
+  // 正文可能存在 R2，并发读取
+  const bodies = await Promise.all(results.map((m) => loadBody(c.env, m)));
+  const senders = [...new Set(results.filter((m) => m.direction === 'inbound').map((m) => String(m.from_address).toLowerCase()))];
+  const allowImages = imagesAllowed(c.env, user.id, senders).catch(() => false);
   const messages = [];
-  for (const m of results) {
-    const body = await loadBody(c.env, m);
+  for (const [i, m] of results.entries()) {
+    const body = bodies[i];
     messages.push({
       id: m.id,
       direction: m.direction,
@@ -165,7 +169,7 @@ threads.get('/:id', async (c) => {
   const fresh = await c.env.DB.prepare('SELECT t.*, mb.address AS mailbox_address FROM threads t JOIN mailboxes mb ON mb.id = t.mailbox_id WHERE t.id = ?')
     .bind(id)
     .first();
-  return c.json({ thread: formatThread(fresh || t), messages });
+  return c.json({ thread: { ...formatThread(fresh || t), images_allowed: await allowImages }, messages });
 });
 
 export async function applyAction(env: Env, ids: string[], action: string): Promise<void> {
@@ -214,9 +218,16 @@ export async function deleteThreadPermanently(env: Env, threadId: string): Promi
   const { results: msgs } = await env.DB.prepare('SELECT id, raw_r2_key, body_r2_key FROM messages WHERE thread_id = ?')
     .bind(threadId)
     .all<{ id: string; raw_r2_key: string | null; body_r2_key: string | null }>();
+  // 旧数据里同一封信的多份副本可能共用一个原文文件，别的线程还在用的不删
+  const { results: shared } = await env.DB.prepare(
+    'SELECT DISTINCT raw_r2_key FROM messages WHERE thread_id != ?1 AND raw_r2_key IN (SELECT raw_r2_key FROM messages WHERE thread_id = ?1)',
+  )
+    .bind(threadId)
+    .all<{ raw_r2_key: string }>();
+  const keep = new Set(shared.map((r) => r.raw_r2_key));
   const keys: string[] = [];
   for (const m of msgs) {
-    if (m.raw_r2_key) keys.push(m.raw_r2_key);
+    if (m.raw_r2_key && !keep.has(m.raw_r2_key)) keys.push(m.raw_r2_key);
     if (m.body_r2_key) keys.push(m.body_r2_key);
   }
   if (msgs.length) {

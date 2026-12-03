@@ -165,9 +165,9 @@ export function Spinner({ size = 16, className = '' }: { size?: number; classNam
   return <Loader2 size={size} className={`animate-spin text-fg-2 ${className}`} />;
 }
 
-export function Empty({ icon, title, hint, children }: { icon?: ReactNode; title: string; hint?: string; children?: ReactNode }) {
+export function Empty({ icon, title, hint, children, className = 'h-full' }: { icon?: ReactNode; title: string; hint?: string; children?: ReactNode; className?: string }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2 p-8 text-center">
+    <div className={`flex flex-col items-center justify-center gap-2 p-8 text-center ${className}`}>
       {icon && <div className="mb-1 text-fg-3">{icon}</div>}
       <div className="t-headline text-fg-2">{title}</div>
       {hint && <div className="t-footnote max-w-xs text-fg-3">{hint}</div>}

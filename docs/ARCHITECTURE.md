@@ -131,7 +131,9 @@ sequenceDiagram
 flowchart TD
     A[新邮件] --> B{在拦截名单？}
     B -->|是| Spam[进入垃圾邮件]
-    B -->|否| C{在安全发件人名单？}
+    B -->|否| G{过滤级别不是关闭<br/>且 DMARC fail？}
+    G -->|是，仿冒| Spam
+    G -->|否| C{在安全发件人名单？}
     C -->|是| Inbox[进入收件箱]
     C -->|否| D{过滤级别 = 关闭？}
     D -->|是| Inbox
@@ -139,9 +141,7 @@ flowchart TD
     E -->|是| Inbox
     E -->|否| F{上游标记 X-Spam-Flag？}
     F -->|是| Spam
-    F -->|否| G{DMARC fail？}
-    G -->|是| Spam
-    G -->|否| H{SPF fail 且无有效 DKIM？}
+    F -->|否| H{SPF fail 且无有效 DKIM？}
     H -->|是| Spam
     H -->|否| I{严格模式？}
     I -->|否| Inbox
@@ -272,5 +272,8 @@ erDiagram
 | AI Key | AES-GCM 加密后入库，界面只显示脱敏片段 |
 | HTML 邮件 | DOMPurify 清洗后放进 sandbox iframe，配 CSP |
 | 可疑邮件 | 垃圾邮件默认安全模式：链接不可点击，远程图片不加载 |
+| 外部图片 | 非安全发件人、非联系人的邮件默认不加载远程图片、字体和样式，防止追踪；邮件里的链接不带来源信息 |
+| 仿冒 | DMARC 失败的邮件即使冒充安全发件人或联系人也进入垃圾邮件；验证结果只取最上方（接收服务器写入）的邮件头 |
+| 排序 | 按实际收到时间排序，不信任发件人填写的 Date 头 |
 | 文件下载 | R2 文件响应带 `X-Content-Type-Options: nosniff` 和沙盒 CSP |
 | 密钥 | 管理员密码、JWT 密钥、Resend Key 只放在 `.dev.vars`（不入库）和 Cloudflare Secrets |

@@ -79,6 +79,8 @@ Entry point: Settings → Spam & security (垃圾邮件与安全).
 - **Trusted contacts**: once you have written to someone, their mail is never marked as spam.
 - **Block list and safe senders**: full addresses or whole domains. When blocking, you can also move that sender's existing mail to Junk.
 - **One-click actions**: mark as spam, not spam, not spam and trust the sender, empty Junk.
+- **Block external images**: on by default. Except for safe senders and contacts you have written to, remote images in mail are not downloaded automatically, so senders cannot track when you read. While reading, click "Show images" (显示图片), or "Always show images from this sender" (始终显示来自此发件人的图片) to add the sender to safe senders.
+- **Spoofing protection**: mail that fails DMARC goes to Junk even when it imitates a safe sender or contact.
 - **Safe mode for spam**: links in Junk are not clickable and remote images do not load until you click "Show links and images" (显示链接和图片).
 - **Automatic cleanup**: spam older than the set number of days (30 by default) moves to Trash every day at 03:00 UTC.
 

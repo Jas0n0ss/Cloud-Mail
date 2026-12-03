@@ -209,7 +209,7 @@ export async function deliverAndStore(env: Env, user: AuthUser, d: DeliverInput)
   if ((env.ARCHIVE_SENT_TO_R2 || 'true') !== 'false') {
     const mime = buildMime({ from: fromAddr, to, cc, subject, messageId: messageIdHeader, inReplyTo, references, text, html, attachments });
     const { year, month } = yearMonth(ts);
-    rawKey = `emails/${year}/${month}/${fileKeySafeMsgId(messageIdHeader)}.eml`;
+    rawKey = `emails/${year}/${month}/${fileKeySafeMsgId(messageIdHeader)}-${id}.eml`;
     writes.push(env.BUCKET.put(rawKey, mime, { httpMetadata: { contentType: 'message/rfc822' } }));
     size = mime.length;
   }

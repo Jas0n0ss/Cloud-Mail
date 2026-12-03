@@ -131,7 +131,9 @@ sequenceDiagram
 flowchart TD
     A[New message] --> B{On the block list?}
     B -->|yes| Spam[Junk]
-    B -->|no| C{On the safe sender list?}
+    B -->|no| G{Filter level not off<br/>and DMARC fail?}
+    G -->|yes, spoofed| Spam
+    G -->|no| C{On the safe sender list?}
     C -->|yes| Inbox[Inbox]
     C -->|no| D{Filter level = off?}
     D -->|yes| Inbox
@@ -139,9 +141,7 @@ flowchart TD
     E -->|yes| Inbox
     E -->|no| F{Upstream X-Spam-Flag?}
     F -->|yes| Spam
-    F -->|no| G{DMARC fail?}
-    G -->|yes| Spam
-    G -->|no| H{SPF fail and no valid DKIM?}
+    F -->|no| H{SPF fail and no valid DKIM?}
     H -->|yes| Spam
     H -->|no| I{Strict mode?}
     I -->|no| Inbox
@@ -272,5 +272,8 @@ A `settings` key-value table holds configuration that does not need its own tabl
 | AI keys | Encrypted with AES-GCM before storage; the UI shows only a masked fragment |
 | HTML mail | Sanitized with DOMPurify and shown in a sandboxed iframe with a CSP |
 | Suspicious mail | Spam opens in safe mode: links are not clickable and remote images do not load |
+| External images | Mail from senders who are neither safe senders nor contacts loads no remote images, fonts or styles by default, to stop tracking; links in mail send no referrer |
+| Spoofing | Mail that fails DMARC goes to Junk even if it imitates a safe sender or contact; verification results are read only from the topmost headers, written by the receiving server |
+| Ordering | Mail is sorted by the time it actually arrived, not the sender-supplied Date header |
 | File downloads | R2 file responses carry `X-Content-Type-Options: nosniff` and a sandbox CSP |
 | Secrets | The admin password, JWT secret and Resend key live only in `.dev.vars` (never committed) and Cloudflare Secrets |

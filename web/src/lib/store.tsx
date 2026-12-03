@@ -77,11 +77,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!user) return;
     refreshCounts();
-    const t = setInterval(() => {
-      refreshCounts();
-      setDataVersion((v) => v + 1);
-    }, 60_000);
-    return () => clearInterval(t);
+    // 页面可见时每 15 秒取一次轻量的变化标记，有变化才刷新列表；切回页面时立即检查
+    let last = '';
+    const check = async () => {
+      if (document.hidden) return;
+      const r = await api.get<{ state: string }>('/sync/state').catch(() => null);
+      if (!r || r.state === last) return;
+      if (last) {
+        refreshCounts();
+        setDataVersion((v) => v + 1);
+      }
+      last = r.state;
+    };
+    check();
+    const t = setInterval(check, 15_000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', check);
+    };
   }, [user, refreshCounts]);
 
   const unread = counts.inbox;

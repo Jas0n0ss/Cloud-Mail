@@ -205,11 +205,12 @@ interface JunkConf {
   level: 'off' | 'standard' | 'strict';
   trustContacts: boolean;
   purgeDays: number;
+  blockImages: boolean;
 }
 
 const JUNK_LEVELS: Record<JunkConf['level'], string> = {
   off: '不自动过滤，只有拦截名单中的发件人会进入垃圾邮件',
-  standard: '发件人验证失败（DMARC / SPF 未通过）或上游已标记的邮件进入垃圾邮件',
+  standard: '发件人验证失败（DMARC / SPF 未通过）或上游已标记的邮件进入垃圾邮件；DMARC 失败的仿冒邮件即使冒充安全发件人也会拦下',
   strict: '在「标准」基础上，未通过 SPF 和 DKIM 验证、或显示名称冒充其他地址的邮件也进入垃圾邮件',
 };
 
@@ -283,6 +284,12 @@ function JunkSettings() {
         rules={data.safe}
         onChange={reload}
       />
+
+      <Group title="隐私" desc="远程图片常被用来追踪你何时打开了邮件、你的 IP 和设备">
+        <Row first label="阻止下载外部图片" hint="安全发件人和你发过邮件的联系人除外；其他邮件需要在阅读时点「显示图片」">
+          <Switch on={conf.blockImages} onChange={(v) => save({ blockImages: v })} />
+        </Row>
+      </Group>
 
       <Group title="安全保护" desc="以下保护始终开启">
         <Row first label="垃圾邮件中禁用链接和图片" hint="防止钓鱼链接与追踪像素；确认安全后可在邮件中一键显示" />
