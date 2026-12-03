@@ -663,6 +663,14 @@ or starts_with(lower(http.request.uri.path), "/autodiscover/")
 
 操作选「跳过」（Skip），勾选所有剩余自定义规则、速率限制规则、托管规则和超级 Bot Fight Mode。前半段放行带 API Key 的网关请求，后半段放行 Thunderbird / Outlook 的自动配置请求，这几个地址只返回服务器主机名和端口，不含敏感信息。
 
+网关所在服务器如果是云厂商机房 IP（Azure、AWS 等），还可能因为 IP 信誉被「安全级别」质询，上面那条按路径的规则管不到。在服务器上运行下面的命令，返回 `403` 且带 `cf-mitigated: challenge` 就是这种情况：
+
+```bash
+curl -s -o /dev/null -D - -H "X-API-Key: cm_test" https://mail.msfts.org/api/auth/me | grep -iE "^HTTP|cf-mitigated"
+```
+
+再加一条跳过规则并放到第一位：条件「IP 源地址 等于 网关服务器 IP」，操作「跳过」，勾选所有剩余自定义规则、速率限制、托管规则、超级 Bot Fight Mode，并在「更多组件」里勾选安全级别和浏览器完整性检查。改好后这条命令应返回 `401`。
+
 普通的 Bot Fight Mode 不能被规则跳过，开着的话需要关掉。
 
 #### 第 8 步：添加账号
