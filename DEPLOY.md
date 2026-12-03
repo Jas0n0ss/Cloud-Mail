@@ -501,14 +501,19 @@ flowchart LR
 #### 第 1 步：DNS 与防火墙
 
 - 在 Cloudflare 添加 A 记录 `imap.msfts.org`，指向服务器 IP，**代理状态设为「仅 DNS」（灰云）**。橙云只代理 HTTP，IMAP / SMTP 连不上。
-- 服务器防火墙或云安全组放行 TCP `993`、`465`、`587`。用 standalone 方式申请证书时还要放行 `80`；改用下面的 DNS 验证则不需要。
+- 云安全组（Azure NSG、AWS 安全组等）和服务器自身防火墙都放行入站 TCP `993`、`465`、`587`。证书用 DNS 验证，不需要开放 `80`。
 
-#### 第 2 步：拉取代码、申请证书
+RHEL / Rocky / Alma 系统用 firewalld：
+
+```bash
+sudo firewall-cmd --permanent --add-port={993,465,587}/tcp && sudo firewall-cmd --reload
+```
+
+#### 第 2 步：拉取代码
 
 ```bash
 git clone https://github.com/Jas0n0ss/cloud-mail.git
 cd cloud-mail/gateway
-sudo certbot certonly --standalone -d imap.msfts.org
 cp .env.example .env
 ```
 
@@ -519,22 +524,65 @@ cp .env.example .env
 | `MAIL_HOST` | `imap.msfts.org` | 网关主机名，也是证书的域名 |
 | `CLOUD_MAIL_URL` | `https://mail.msfts.org` | Cloud-Mail 网页地址 |
 
-不想开放 80 端口，可以改用 Cloudflare DNS 验证。先在 Cloudflare 后台「我的个人资料 → API 令牌」用「编辑区域 DNS」模板创建令牌，区域只选 `msfts.org`，然后：
+#### 第 3 步：用 Cloudflare DNS 验证申请证书
+
+certbot 通过 Cloudflare API 临时写一条 `_acme-challenge` TXT 记录来证明域名归属，服务器不用开放 80 端口，续期也走同样的方式。
+
+**1. 创建 API 令牌。** Cloudflare 后台「我的个人资料 → API 令牌 → 创建令牌 → 创建自定义令牌」：
+
+| 类型 | 资源 | 权限 |
+| --- | --- | --- |
+| 区域 | 区域 | 读取 |
+| 区域 | DNS | 编辑 |
+
+区域资源选「包括 → 特定区域 → msfts.org」。两项权限缺一不可：只有「区域：读取」时，certbot 能找到区域，但写 TXT 记录会报 `10000 Authentication error`。
+
+**2. 安装 certbot 和 Cloudflare 插件。**
 
 ```bash
-sudo dnf install -y epel-release && sudo dnf install -y python3-certbot-dns-cloudflare   # Debian / Ubuntu：apt install python3-certbot-dns-cloudflare
-sudo mkdir -p /root/.secrets
-sudo sh -c 'printf "dns_cloudflare_api_token = %s\n" "粘贴令牌" > /root/.secrets/cloudflare.ini'
-sudo chmod 600 /root/.secrets/cloudflare.ini
+# RHEL / Rocky / Alma 9
+sudo dnf install -y epel-release
+sudo dnf install -y certbot python3-certbot-dns-cloudflare
+
+# Debian / Ubuntu
+sudo apt install -y certbot python3-certbot-dns-cloudflare
+```
+
+**3. 保存令牌。** 下面的命令会提示粘贴令牌，输入不回显，也不会留在 shell 历史里：
+
+```bash
+read -rsp "Cloudflare API Token: " T && echo \
+  && sudo mkdir -p /root/.secrets \
+  && echo "dns_cloudflare_api_token = $T" | sudo tee /root/.secrets/cloudflare.ini >/dev/null \
+  && sudo chmod 600 /root/.secrets/cloudflare.ini && unset T
+```
+
+**4. 检查令牌权限（可选，出错时用）。**
+
+```bash
+T=$(sudo awk -F'= *' '{print $2}' /root/.secrets/cloudflare.ini | tr -d '[:space:]')
+Z=$(curl -s "https://api.cloudflare.com/client/v4/zones?name=msfts.org" -H "Authorization: Bearer $T" | grep -o '"id":"[a-f0-9]*"' | head -1 | cut -d'"' -f4)
+echo "zone: ${Z:-读取失败}"
+curl -s "https://api.cloudflare.com/client/v4/zones/$Z/dns_records?per_page=1" -H "Authorization: Bearer $T" | grep -o '"success":[a-z]*'
+unset T Z
+```
+
+输出 `zone: <一串 ID>` 和 `"success":true` 说明两项权限都在。`zone` 读取失败是缺「区域：读取」或区域范围不对；`"success":false` 是缺「DNS：编辑」。修改令牌权限后令牌值不变，不用重新保存。
+
+**5. 申请证书。**
+
+```bash
 sudo certbot certonly --dns-cloudflare \
   --dns-cloudflare-credentials /root/.secrets/cloudflare.ini \
   --dns-cloudflare-propagation-seconds 30 \
   -d imap.msfts.org
 ```
 
-证书路径和 standalone 方式相同，后续步骤不变。
+成功后证书在 `/etc/letsencrypt/live/imap.msfts.org/`，`docker-compose.yml` 已经指向这里。
 
-#### 第 3 步：启动
+#### 第 4 步：启动
+
+在 `gateway/` 目录：
 
 ```bash
 docker compose up -d --build
@@ -551,17 +599,30 @@ docker compose logs -f
 
 compose 把整个 `/etc/letsencrypt` 只读挂进容器，因为 `live/` 里的证书是指向 `archive/` 的符号链接，只挂 `live/` 会读不到文件。
 
-#### 第 4 步：证书自动续期
-
-certbot 续期后重启网关，让它读取新证书：
+从另一台机器验证端口和证书：
 
 ```bash
-sudo certbot renew --deploy-hook "cd $(pwd) && docker compose restart gateway"
+openssl s_client -connect imap.msfts.org:993 -servername imap.msfts.org </dev/null 2>/dev/null | grep -E "subject=|issuer=|\* OK"
 ```
 
-certbot 会记住这个 hook，之后的定时续期都会自动执行。
+#### 第 5 步：证书自动续期
 
-#### 第 5 步：Worker 侧配置
+证书 90 天有效，certbot 的定时任务会在到期前 30 天内自动续期，续期同样走 DNS 验证。续期后要重启网关才会加载新证书，所以放一个 deploy hook。在 `gateway/` 目录执行，`$(pwd)` 会展开成绝对路径写进脚本：
+
+```bash
+printf '#!/bin/sh\ncd %s && docker compose restart gateway\n' "$(pwd)" \
+  | sudo tee /etc/letsencrypt/renewal-hooks/deploy/cloud-mail-gateway.sh >/dev/null
+sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/cloud-mail-gateway.sh
+```
+
+确认定时任务开着，并演练一次续期：
+
+```bash
+sudo systemctl enable --now certbot-renew.timer   # Debian / Ubuntu 是 certbot.timer
+sudo certbot renew --dry-run
+```
+
+#### 第 6 步：Worker 侧配置
 
 1. 在 `wrangler.toml` 设置 `MAIL_CLIENT_HOST = "imap.msfts.org"`。
 2. 执行远程迁移（给邮件分配 IMAP UID），再部署：
@@ -573,7 +634,7 @@ certbot 会记住这个 hook，之后的定时续期都会自动执行。
 
 部署后，设置 → 邮件客户端 会显示服务器地址，Thunderbird / Outlook 的自动配置和 iPhone 描述文件同时生效。
 
-#### 第 6 步：Cloudflare WAF 放行
+#### 第 7 步：Cloudflare WAF 放行
 
 站点开了 Bot Fight Mode、「I'm Under Attack」或对 `/api/*` 的质询规则时，网关的请求会被拦下，日志里是 `HTTP 403`，响应头带 `cf-mitigated: challenge`。
 
@@ -587,7 +648,7 @@ certbot 会记住这个 hook，之后的定时续期都会自动执行。
 
 普通的 Bot Fight Mode 不能被规则跳过，开着的话需要关掉。
 
-#### 第 7 步：添加账号
+#### 第 8 步：添加账号
 
 到 设置 → 邮件客户端 点「生成客户端密码」，在手机或 Outlook 里添加账号：用户名填邮箱地址，密码填刚生成的客户端密码。
 
@@ -641,7 +702,7 @@ cd gateway && npm install && npm run dev
 
 **页面提示数据库尚未初始化**：执行 `npm run db:migrate:remote`（本地为 `:local`）。
 
-**客户端登录失败**：用户名必须是完整邮箱地址，密码是 设置 → 邮件客户端 里生成的客户端密码。网关日志出现 `HTTP 403` 时，见 7.3 第 6 步的 WAF 设置。
+**客户端登录失败**：用户名必须是完整邮箱地址，密码是 设置 → 邮件客户端 里生成的客户端密码。网关日志出现 `HTTP 403` 时，见 7.3 第 7 步的 WAF 设置。
 
 **忘记管理员密码**：`npm run admin:init:remote -- --password '新密码'`。
 

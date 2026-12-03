@@ -102,12 +102,13 @@ npm run deploy    # 构建并部署
 
 ```bash
 cd gateway
-cp .env.example .env                                  # 改成你的域名
-sudo certbot certonly --standalone -d imap.msfts.org  # 申请证书
+cp .env.example .env    # 改成你的域名
+sudo certbot certonly --dns-cloudflare \
+  --dns-cloudflare-credentials /root/.secrets/cloudflare.ini -d imap.msfts.org
 docker compose up -d --build
 ```
 
-DNS、防火墙、Cloudflare WAF 放行等完整步骤见 [DEPLOY.md 第 7 节](DEPLOY.md#7-imap--smtp-网关outlook手机邮件-app)。
+Cloudflare API 令牌、防火墙、证书续期、WAF 放行等完整步骤见 [DEPLOY.md 第 7 节](DEPLOY.md#7-imap--smtp-网关outlook手机邮件-app)。
 
 ## 文档
 
