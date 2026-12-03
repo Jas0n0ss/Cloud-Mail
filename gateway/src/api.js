@@ -86,23 +86,32 @@ export class Api {
 const failures = new Map();
 
 export async function authenticate(username, password, ip) {
+  const who = `user=${JSON.stringify(String(username || ''))} ip=${ip}`;
   const f = failures.get(ip);
-  if (f && f.count >= 5 && Date.now() - f.at < 15 * 60_000) throw new ApiError(429, '登录失败次数过多，请 15 分钟后再试');
-  const fail = () => {
+  if (f && f.count >= 5 && Date.now() - f.at < 15 * 60_000) {
+    console.warn(`[auth] locked out ${who}`);
+    throw new ApiError(429, '登录失败次数过多，请 15 分钟后再试');
+  }
+  // 只记录原因，不记录密码
+  const fail = (reason) => {
     const cur = failures.get(ip) || { count: 0, at: 0 };
     failures.set(ip, { count: cur.count + 1, at: Date.now() });
+    console.warn(`[auth] failed ${who}: ${reason} (${cur.count + 1}/5)`);
     return null;
   };
-  if (!username || !password || !password.startsWith('cm_')) return fail();
+  if (!username || !password) return fail('empty username or password');
+  if (!password.startsWith('cm_')) return fail(`password is not a client password (cm_...), length ${password.length}`);
   const api = new Api(password);
   let me;
   try {
     me = await api.me();
   } catch (e) {
-    if (e.status === 401) return fail();
+    if (e.status === 401) return fail('client password rejected by Cloud-Mail (revoked or mistyped)');
+    console.error(`[auth] error ${who}: HTTP ${e.status || ''} ${e.message}`);
     throw e;
   }
-  if (!me?.email || me.email.toLowerCase() !== String(username).trim().toLowerCase()) return fail();
+  if (!me?.email || me.email.toLowerCase() !== String(username).trim().toLowerCase()) return fail(`password belongs to ${me?.email || 'unknown'}, not the username`);
   failures.delete(ip);
+  console.log(`[auth] ok ${who}`);
   return { api, email: me.email };
 }
