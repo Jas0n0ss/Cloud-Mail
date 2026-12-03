@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * 调用 Cloud-Mail Worker 的 /api/sync 接口。每个登录会话持有自己的 API Key。
  */
@@ -85,7 +86,14 @@ export class Api {
  */
 const failures = new Map();
 
+// 登录结果缓存 10 分钟：Outlook 等客户端会同时开多个连接、频繁重连，不必每次都向 Worker 校验
+const AUTH_TTL = 10 * 60_000;
+const authCache = new Map();
+
 export async function authenticate(username, password, ip) {
+  const cacheKey = createHash('sha256').update(`${String(username).trim().toLowerCase()}\0${password}`).digest('hex');
+  const cached = authCache.get(cacheKey);
+  if (cached && cached.exp > Date.now()) return { api: new Api(password), email: cached.email };
   const who = `user=${JSON.stringify(String(username || ''))} ip=${ip}`;
   const f = failures.get(ip);
   if (f && f.count >= 5 && Date.now() - f.at < 15 * 60_000) {
@@ -112,6 +120,7 @@ export async function authenticate(username, password, ip) {
   }
   if (!me?.email || me.email.toLowerCase() !== String(username).trim().toLowerCase()) return fail(`password belongs to ${me?.email || 'unknown'}, not the username`);
   failures.delete(ip);
+  authCache.set(cacheKey, { email: me.email, exp: Date.now() + AUTH_TTL });
   console.log(`[auth] ok ${who}`);
   return { api, email: me.email };
 }

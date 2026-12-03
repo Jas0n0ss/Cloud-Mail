@@ -22,6 +22,8 @@ const CACHE_LIMIT = Number(process.env.IMAP_CACHE_MB || 128) * 1024 * 1024;
 const cache = new Map();
 let cacheBytes = 0;
 
+const inflight = new Map();
+
 async function loadMessage(session, m) {
   const key = `${session.email}:${m.id}:${m.uid}`;
   const hit = cache.get(key);
@@ -30,16 +32,36 @@ async function loadMessage(session, m) {
     cache.set(key, hit);
     return hit;
   }
-  const raw = await session.api.raw(m.id);
-  const msg = new MimeMessage(raw);
-  cache.set(key, msg);
-  cacheBytes += raw.length;
-  while (cacheBytes > CACHE_LIMIT && cache.size > 1) {
-    const [k, v] = cache.entries().next().value;
-    cache.delete(k);
-    cacheBytes -= v.size;
+  // 同一封邮件并发请求时只下载一次
+  if (inflight.has(key)) return inflight.get(key);
+  const p = (async () => {
+    const raw = await session.api.raw(m.id);
+    const msg = new MimeMessage(raw);
+    cache.set(key, msg);
+    cacheBytes += raw.length;
+    while (cacheBytes > CACHE_LIMIT && cache.size > 1) {
+      const [k, v] = cache.entries().next().value;
+      cache.delete(k);
+      cacheBytes -= v.size;
+    }
+    return msg;
+  })();
+  inflight.set(key, p);
+  try {
+    return await p;
+  } finally {
+    inflight.delete(key);
   }
-  return msg;
+}
+
+/** 并发下载一批邮件原文：每次 FETCH_CONCURRENCY 封，按顺序产出，避免逐封串行等待 */
+const FETCH_CONCURRENCY = Math.max(1, Number(process.env.IMAP_FETCH_CONCURRENCY || 8));
+async function* loadInOrder(session, list) {
+  for (let i = 0; i < list.length; i += FETCH_CONCURRENCY) {
+    const batch = list.slice(i, i + FETCH_CONCURRENCY);
+    const msgs = await Promise.all(batch.map(({ m }) => loadMessage(session, m)));
+    for (let j = 0; j < batch.length; j++) yield { ...batch[j], msg: msgs[j] };
+  }
 }
 
 // ---------------- 命令解析 ----------------
@@ -441,7 +463,7 @@ class Session {
     const f = folderName(args[0]);
     if (!f) throw new No('Mailbox does not exist', 'NONEXISTENT');
     const items = (Array.isArray(args[1]) ? args[1] : []).map((x) => str(x).toUpperCase());
-    const { folders } = await this.api.folders();
+    const { folders } = await this.folderInfo();
     const info = folders.find((x) => x.name === f);
     const out = [];
     for (const it of items) {
@@ -455,6 +477,16 @@ class Session {
     this.send(`${tag} OK STATUS completed`);
   }
 
+  /** 客户端通常连发多个 STATUS，3 秒内共用一次文件夹统计请求 */
+  folderInfo() {
+    const now = Date.now();
+    if (!this._folders || now - this._folders.at > 3000) {
+      this._folders = { at: now, p: this.api.folders() };
+      this._folders.p.catch(() => (this._folders = null));
+    }
+    return this._folders.p;
+  }
+
   async loadList(folder) {
     const { messages } = await this.api.messages(folder);
     return messages.map((m) => ({ ...m }));
@@ -466,7 +498,7 @@ class Session {
     this.state = 'auth';
     if (!f) throw new No('Mailbox does not exist', 'NONEXISTENT');
     const msgs = await this.loadList(f);
-    const { folders } = await this.api.folders();
+    const { folders } = await this.folderInfo();
     const info = folders.find((x) => x.name === f);
     this.sel = { folder: f, readOnly, msgs, deleted: new Set(), moved: new Set() };
     this.state = 'selected';
@@ -572,8 +604,8 @@ class Session {
     const setsSeen = !this.sel.readOnly && items.some((it) => (it.name === 'SECTION' && !it.peek) || it.name === 'RFC822' || it.name === 'RFC822.TEXT');
     const markSeen = [];
 
-    for (const { m, seq } of list) {
-      const msg = needRaw ? await loadMessage(this, m) : null;
+    const rows = needRaw ? loadInOrder(this, list) : list.map((x) => ({ ...x, msg: null }));
+    for await (const { m, seq, msg } of rows) {
       if (setsSeen && !m.seen) {
         m.seen = true;
         markSeen.push(m.id);

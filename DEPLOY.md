@@ -714,6 +714,7 @@ docker compose restart gateway    # 重启
 | `BIND_HOST` | 有证书时 `0.0.0.0`，否则 `127.0.0.1` | 监听地址 |
 | `IMAP_IDLE_POLL_MS` | 20000 | IDLE 时检查新邮件的间隔 |
 | `IMAP_CACHE_MB` | 128 | 邮件原文内存缓存上限 |
+| `IMAP_FETCH_CONCURRENCY` | 8 | 客户端一次取多封邮件时，同时向 Worker 下载的封数 |
 
 Docker 镜像里 `IMAP_PORT`、`SMTP_PORT`、`SUBMISSION_PORT` 分别设为 1993、1465、1587，由 compose 映射到主机的 993、465、587。
 
@@ -751,6 +752,7 @@ cd gateway && npm install && npm run dev
 | 日志 `client password rejected by Cloud-Mail` | 客户端密码已吊销或复制不完整 | 重新生成一个 |
 | 日志 `[auth] error ... HTTP 403` | 网关调用 Worker 时被 Cloudflare 质询 | 按第 7 步加 WAF 规则，用验证命令确认返回 401 |
 | 日志 `locked out` 或客户端提示失败次数过多 | 同一 IP 连续失败 5 次，锁定 15 分钟 | 修好原因后 `docker compose restart gateway` 清除锁定 |
+| 客户端同步、下载邮件很慢 | 每封邮件都要经网关请求一次 Worker，Worker 再查好几次 D1，网关、Worker、D1 不在一个地区时延迟会叠加 | 网关已并发下载并缓存登录结果；`wrangler.toml` 开启 `[placement] mode = "smart"` 让 Worker 靠近 D1 运行 |
 | 服务器重启后网关没起来 | Docker 服务没设开机启动 | `sudo systemctl enable --now docker containerd` |
 
 查看登录相关日志：

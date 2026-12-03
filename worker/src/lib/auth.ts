@@ -67,14 +67,17 @@ async function authByJwt(env: Env, token: string): Promise<AuthUser | null> {
 async function authByApiKey(env: Env, key: string): Promise<AuthUser | null> {
   const hash = await sha256Hex(key);
   const row = await env.DB.prepare(
-    `SELECT k.id AS key_id, k.expires_at, k.revoked_at, u.id, u.email, u.name, u.role, u.default_from, u.is_active, u.token_version
+    `SELECT k.id AS key_id, k.expires_at, k.revoked_at, k.last_used_at, u.id, u.email, u.name, u.role, u.default_from, u.is_active, u.token_version
      FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?`,
   )
     .bind(hash)
-    .first<UserRow & { key_id: string; expires_at: number | null; revoked_at: number | null }>();
+    .first<UserRow & { key_id: string; expires_at: number | null; revoked_at: number | null; last_used_at: number | null }>();
   if (!row || row.revoked_at || !row.is_active) return null;
   if (row.expires_at && row.expires_at < now()) return null;
-  await env.DB.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').bind(now(), row.key_id).run();
+  // 邮件客户端每次操作都会带 Key 请求，最近使用时间每 5 分钟最多写一次，省掉一次数据库写入
+  if (!row.last_used_at || now() - row.last_used_at > 5 * 60_000) {
+    await env.DB.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').bind(now(), row.key_id).run();
+  }
   return { id: row.id, email: row.email, name: row.name, role: row.role, default_from: row.default_from, via: 'api_key' };
 }
 
