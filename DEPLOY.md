@@ -491,37 +491,99 @@ flowchart LR
 | 位置 | 是否可行 | 说明 |
 | --- | --- | --- |
 | 一台小 VPS（推荐） | 可行 | 每月约 4–6 美元，直接监听 993 / 465 / 587 |
+| Azure Container Apps | 可行 | 环境需建在自定义 VNet 里才能对外开放 TCP 端口；按量计费，空闲时每月约 4–6 美元 |
 | Cloudflare Containers | 需要 Enterprise | 容器不能直接接收公网 TCP，只能经 Spectrum（Enterprise 付费项）转给 Worker 的 `connect()`，再转给容器 |
 
-### 7.3 在 VPS 上部署
+### 7.3 用 Docker Compose 部署
 
-1. 把 `imap.msfts.org` 的 A 记录指向 VPS，**关闭代理（灰云）**，否则 IMAP / SMTP 流量过不去。
-2. 申请证书：
+`gateway/` 里有现成的 `Dockerfile`、`docker-compose.yml` 和 `.env.example`，换成自己的域名就能用。下面以 `imap.msfts.org` 为例。
 
-   ```bash
-   sudo certbot certonly --standalone -d imap.msfts.org
-   ```
+#### 第 1 步：DNS 与防火墙
 
-3. 复制 `gateway/` 到 VPS，按需修改 `docker-compose.yml` 里的域名，然后启动：
+- 在 Cloudflare 添加 A 记录 `imap.msfts.org`，指向服务器 IP，**代理状态设为「仅 DNS」（灰云）**。橙云只代理 HTTP，IMAP / SMTP 连不上。
+- 服务器防火墙或云安全组放行 TCP `993`、`465`、`587`，以及申请证书用的 `80`。
 
-   ```bash
-   docker compose up -d --build
-   ```
+#### 第 2 步：拉取代码、申请证书
 
-4. 证书续期后重启网关，让它读取新证书（可写进 certbot 的 `--deploy-hook`）：
+```bash
+git clone https://github.com/Jas0n0ss/cloud-mail.git
+cd cloud-mail/gateway
+sudo certbot certonly --standalone -d imap.msfts.org
+cp .env.example .env
+```
 
-   ```bash
-   docker compose restart gateway
-   ```
+`.env` 只有两项：
 
-5. 在 `wrangler.toml` 里设置 `MAIL_CLIENT_HOST = "imap.msfts.org"`，再执行 `npm run deploy`。设置页会显示服务器地址，Thunderbird 和 Outlook 的自动配置、iPhone 描述文件也随之生效。
-6. 执行一次远程迁移（为邮件分配 IMAP UID）：
+| 变量 | 示例 | 说明 |
+| --- | --- | --- |
+| `MAIL_HOST` | `imap.msfts.org` | 网关主机名，也是证书的域名 |
+| `CLOUD_MAIL_URL` | `https://mail.msfts.org` | Cloud-Mail 网页地址 |
+
+#### 第 3 步：启动
+
+```bash
+docker compose up -d --build
+docker compose logs -f
+```
+
+日志出现下面三行即启动成功：
+
+```text
+[imap] listening on 0.0.0.0:993 (TLS)
+[smtp] listening on 0.0.0.0:465 (TLS)
+[smtp] listening on 0.0.0.0:587 (STARTTLS)
+```
+
+compose 把整个 `/etc/letsencrypt` 只读挂进容器，因为 `live/` 里的证书是指向 `archive/` 的符号链接，只挂 `live/` 会读不到文件。
+
+#### 第 4 步：证书自动续期
+
+certbot 续期后重启网关，让它读取新证书：
+
+```bash
+sudo certbot renew --deploy-hook "cd $(pwd) && docker compose restart gateway"
+```
+
+certbot 会记住这个 hook，之后的定时续期都会自动执行。
+
+#### 第 5 步：Worker 侧配置
+
+1. 在 `wrangler.toml` 设置 `MAIL_CLIENT_HOST = "imap.msfts.org"`。
+2. 执行远程迁移（给邮件分配 IMAP UID），再部署：
 
    ```bash
    npm run db:migrate:remote
+   npm run deploy
    ```
 
-7. 如果站点开了 Bot Fight Mode、「I'm Under Attack」或者对 `/api/*` 的质询规则，网关的请求会被拦下（返回 403 和 `cf-mitigated: challenge`）。在 Security → WAF 加一条自定义规则：路径以 `/api/sync/` 或 `/api/auth/me` 开头且带 `X-API-Key` 请求头时跳过质询；Bot Fight Mode 不能被规则跳过，需要关掉。
+部署后，设置 → 邮件客户端 会显示服务器地址，Thunderbird / Outlook 的自动配置和 iPhone 描述文件同时生效。
+
+#### 第 6 步：Cloudflare WAF 放行
+
+站点开了 Bot Fight Mode、「I'm Under Attack」或对 `/api/*` 的质询规则时，网关的请求会被拦下，日志里是 `HTTP 403`，响应头带 `cf-mitigated: challenge`。
+
+在 Security → WAF → 自定义规则 新建一条：
+
+| 项 | 值 |
+| --- | --- |
+| 条件 | URI 路径 以 `/api/sync/` 开头，**或** URI 路径 等于 `/api/auth/me` |
+| 并且 | 请求头 `X-API-Key` 存在 |
+| 操作 | 跳过（Skip），勾选所有剩余自定义规则、速率限制、托管规则、超级 Bot Fight Mode |
+
+普通的 Bot Fight Mode 不能被规则跳过，开着的话需要关掉。
+
+#### 第 7 步：添加账号
+
+到 设置 → 邮件客户端 点「生成客户端密码」，在手机或 Outlook 里添加账号：用户名填邮箱地址，密码填刚生成的客户端密码。
+
+#### 常用运维命令
+
+```bash
+docker compose ps                 # 查看状态
+docker compose logs -f --tail 100 # 查看日志
+git pull && docker compose up -d --build   # 更新网关
+docker compose restart gateway    # 重启
+```
 
 ### 7.4 网关环境变量
 
@@ -564,7 +626,7 @@ cd gateway && npm install && npm run dev
 
 **页面提示数据库尚未初始化**：执行 `npm run db:migrate:remote`（本地为 `:local`）。
 
-**客户端登录失败**：用户名必须是完整邮箱地址，密码是 设置 → 邮件客户端 里生成的客户端密码。网关日志出现 `HTTP 403` 时，见 7.3 第 7 步的 WAF 设置。
+**客户端登录失败**：用户名必须是完整邮箱地址，密码是 设置 → 邮件客户端 里生成的客户端密码。网关日志出现 `HTTP 403` 时，见 7.3 第 6 步的 WAF 设置。
 
 **忘记管理员密码**：`npm run admin:init:remote -- --password '新密码'`。
 
