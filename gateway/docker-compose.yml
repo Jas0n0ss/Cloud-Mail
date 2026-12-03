@@ -2,7 +2,7 @@
 #
 # 用法：
 #   1. 复制 .env.example 为 .env，改成你的域名
-#   2. 申请证书：sudo certbot certonly --standalone -d imap.msfts.org
+#   2. 申请证书（DNS 验证，见 DEPLOY.md 7.3），再复制给容器：sudo ./sync-cert.sh
 #   3. docker compose up -d --build
 services:
   gateway:
@@ -12,11 +12,12 @@ services:
     environment:
       CLOUD_MAIL_URL: ${CLOUD_MAIL_URL:-https://mail.msfts.org}
       HOSTNAME_PUBLIC: ${MAIL_HOST:-imap.msfts.org}
-      TLS_CERT: /etc/letsencrypt/live/${MAIL_HOST:-imap.msfts.org}/fullchain.pem
-      TLS_KEY: /etc/letsencrypt/live/${MAIL_HOST:-imap.msfts.org}/privkey.pem
+      TLS_CERT: /certs/fullchain.pem
+      TLS_KEY: /certs/privkey.pem
     volumes:
-      # 挂载整个目录：live/ 里的证书是指向 archive/ 的符号链接
-      - /etc/letsencrypt:/etc/letsencrypt:ro
+      # /etc/letsencrypt 只有 root 可读，容器以 node 用户运行，
+      # 所以由 sync-cert.sh 把证书复制到 ./certs 再挂载
+      - ./certs:/certs:ro
     ports:
       - "993:993"   # IMAP（SSL/TLS）
       - "465:465"   # SMTP（SSL/TLS）

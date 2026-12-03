@@ -105,6 +105,7 @@ cd gateway
 cp .env.example .env    # 改成你的域名
 sudo certbot certonly --dns-cloudflare \
   --dns-cloudflare-credentials /root/.secrets/cloudflare.ini -d imap.msfts.org
+sudo ./sync-cert.sh     # 把证书复制给容器
 docker compose up -d --build
 ```
 

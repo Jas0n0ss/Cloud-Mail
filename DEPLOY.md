@@ -578,7 +578,11 @@ sudo certbot certonly --dns-cloudflare \
   -d imap.msfts.org
 ```
 
-成功后证书在 `/etc/letsencrypt/live/imap.msfts.org/`，`docker-compose.yml` 已经指向这里。
+**6. 把证书交给容器。** `/etc/letsencrypt` 只有 root 能读，而容器以非 root 的 `node` 用户运行，直接挂载会报 `EACCES: permission denied`。`sync-cert.sh` 会把证书复制到 `gateway/certs/` 并改成容器可读：
+
+```bash
+sudo ./sync-cert.sh
+```
 
 #### 第 4 步：启动
 
@@ -597,8 +601,6 @@ docker compose logs -f
 [smtp] listening on 0.0.0.0:587 (STARTTLS)
 ```
 
-compose 把整个 `/etc/letsencrypt` 只读挂进容器，因为 `live/` 里的证书是指向 `archive/` 的符号链接，只挂 `live/` 会读不到文件。
-
 从另一台机器验证端口和证书：
 
 ```bash
@@ -607,10 +609,10 @@ openssl s_client -connect imap.msfts.org:993 -servername imap.msfts.org </dev/nu
 
 #### 第 5 步：证书自动续期
 
-证书 90 天有效，certbot 的定时任务会在到期前 30 天内自动续期，续期同样走 DNS 验证。续期后要重启网关才会加载新证书，所以放一个 deploy hook。在 `gateway/` 目录执行，`$(pwd)` 会展开成绝对路径写进脚本：
+证书 90 天有效，certbot 的定时任务会在到期前 30 天内自动续期，续期同样走 DNS 验证。新证书要重新复制给容器并重启网关，把 `sync-cert.sh` 登记为 deploy hook（在 `gateway/` 目录执行，`$(pwd)` 会展开成绝对路径）：
 
 ```bash
-printf '#!/bin/sh\ncd %s && docker compose restart gateway\n' "$(pwd)" \
+printf '#!/bin/sh\nexec %s/sync-cert.sh\n' "$(pwd)" \
   | sudo tee /etc/letsencrypt/renewal-hooks/deploy/cloud-mail-gateway.sh >/dev/null
 sudo chmod +x /etc/letsencrypt/renewal-hooks/deploy/cloud-mail-gateway.sh
 ```
