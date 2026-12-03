@@ -4,5 +4,6 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY src ./src
 USER node
-EXPOSE 993 465 587
+ENV IMAP_PORT=1993 SMTP_PORT=1465 SUBMISSION_PORT=1587
+EXPOSE 1993 1465 1587
 CMD ["node", "src/index.js"]

@@ -596,10 +596,12 @@ docker compose logs -f
 日志出现下面三行即启动成功：
 
 ```text
-[imap] listening on 0.0.0.0:993 (TLS)
-[smtp] listening on 0.0.0.0:465 (TLS)
-[smtp] listening on 0.0.0.0:587 (STARTTLS)
+[imap] listening on 0.0.0.0:1993 (TLS)
+[smtp] listening on 0.0.0.0:1465 (TLS)
+[smtp] listening on 0.0.0.0:1587 (STARTTLS)
 ```
+
+容器以非 root 用户运行，不能监听 1024 以下的端口，所以内部用 1993 / 1465 / 1587，compose 再映射到主机的 993 / 465 / 587。客户端连的仍然是 993、465、587。
 
 从另一台机器验证端口和证书：
 

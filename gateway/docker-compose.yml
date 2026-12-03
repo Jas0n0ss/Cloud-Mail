@@ -14,14 +14,18 @@ services:
       HOSTNAME_PUBLIC: ${MAIL_HOST:-imap.msfts.org}
       TLS_CERT: /certs/fullchain.pem
       TLS_KEY: /certs/privkey.pem
+      # 容器以非 root 运行，不能监听 1024 以下端口，内部用高位端口，由下面的 ports 映射
+      IMAP_PORT: "1993"
+      SMTP_PORT: "1465"
+      SUBMISSION_PORT: "1587"
     volumes:
       # /etc/letsencrypt 只有 root 可读，容器以 node 用户运行，
       # 所以由 sync-cert.sh 把证书复制到 ./certs 再挂载
       - ./certs:/certs:ro
     ports:
-      - "993:993"   # IMAP（SSL/TLS）
-      - "465:465"   # SMTP（SSL/TLS）
-      - "587:587"   # SMTP（STARTTLS）
+      - "993:1993"   # IMAP（SSL/TLS）
+      - "465:1465"   # SMTP（SSL/TLS）
+      - "587:1587"   # SMTP（STARTTLS）
     logging:
       driver: json-file
       options:
