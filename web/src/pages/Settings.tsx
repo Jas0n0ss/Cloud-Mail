@@ -1201,6 +1201,71 @@ interface UserRow {
   last_login_at: number | null;
 }
 
+function RegistrationSettings() {
+  const toast = useToast();
+  const { data, reload } = useAsync(
+    () =>
+      Promise.all([
+        api.get<{ enabled: boolean; domains: string[] }>('/settings/registration'),
+        api.get<{ domains: { name: string }[] }>('/settings/domains'),
+      ]),
+    [],
+  );
+  if (!data) return null;
+  const [cfg, { domains }] = data;
+  const all = domains.map((d) => d.name.toLowerCase());
+  const allowed = cfg.domains.length ? cfg.domains : all;
+
+  async function save(next: { enabled: boolean; domains: string[] }, msg: string) {
+    try {
+      // 全部勾选时存空数组，之后新增的域名自动可注册
+      const list = next.domains.length === all.length ? [] : next.domains;
+      await api.patch('/settings/registration', { ...next, domains: list });
+      toast(msg, 'success');
+      reload();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+
+  return (
+    <Group title="公开注册" desc="开启后，登录页会出现「注册」入口，访客可以自己创建成员账号和同名邮箱">
+      <Row first label="允许公开注册" hint={cfg.enabled ? '已开启：任何人都能在登录页注册' : '已关闭：只有管理员能创建账号'}>
+        <Switch on={cfg.enabled} label="允许公开注册" onChange={(v) => save({ enabled: v, domains: allowed }, v ? '已开启公开注册' : '已关闭公开注册')} />
+      </Row>
+      {cfg.enabled && (
+        <>
+          <Row label="可注册的域名" hint="至少保留一个；只能注册未被占用的地址，admin、postmaster 等系统地址不能注册">
+            <div className="flex flex-wrap justify-end gap-1.5">
+              {all.map((d) => {
+                const on = allowed.includes(d);
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    className={`badge !h-7 !px-2.5 !text-[12.5px] transition-colors ${on ? 'badge-accent' : 'opacity-60 hover:opacity-100'}`}
+                    onClick={() => {
+                      const next = on ? allowed.filter((x) => x !== d) : [...allowed, d];
+                      if (!next.length) return toast('至少保留一个域名', 'error');
+                      save({ enabled: true, domains: next }, '已更新');
+                    }}
+                  >
+                    @{d}
+                  </button>
+                );
+              })}
+            </div>
+          </Row>
+          <div className="hairline-t flex gap-2.5 px-4 py-3 text-[12.5px] leading-5 text-fg-2">
+            <Info size={14} className="mt-0.5 shrink-0 text-fg-3" />
+            <div>新注册的地址要能收信，Cloudflare Email Routing 里需要把这些地址（或该域名的 catch-all）路由到 Cloud-Mail Worker。</div>
+          </div>
+        </>
+      )}
+    </Group>
+  );
+}
+
 function UsersAdmin() {
   const toast = useToast();
   const { user: me, refreshMe } = useApp();
@@ -1219,9 +1284,10 @@ function UsersAdmin() {
 
   return (
     <>
+      <RegistrationSettings />
       <Group
         title="用户管理"
-        desc="系统已关闭公开注册，所有账号由管理员在此创建"
+        desc="管理员可以在这里直接创建账号，不受公开注册开关影响"
         action={
           <button className="btn btn-primary !h-7" onClick={() => setForm({ email: '', password: '', name: '', role: 'member', createMailbox: true })}>
             <Plus size={14} /> 新建用户

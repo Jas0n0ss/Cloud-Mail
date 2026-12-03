@@ -30,7 +30,7 @@
 | 邮件客户端 | 可选的 IMAP / SMTP 网关，在 Outlook、iPhone 邮件、Gmail App 里收发 |
 | R2 云盘 | 上传、管理、在线预览图片、PDF、Markdown、代码；文件直接作为附件发送 |
 | 外观 | 浅色、深色、跟随系统；10 款内置壁纸，可上传自己的图片 |
-| 账号 | 关闭公开注册；PBKDF2 密码哈希、JWT 会话、可吊销的 API Key |
+| 账号 | 公开注册默认关闭，可在设置里开启并限定域名；PBKDF2 密码哈希、JWT 会话、可吊销的 API Key |
 
 完整功能说明见 [docs/FEATURES.md](docs/FEATURES.md)。
 

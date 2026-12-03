@@ -9,6 +9,7 @@ import { encryptSecret, generateApiKey, hashPassword, maskKey, sha256Hex } from 
 import { accessibleMailboxes, createUserWithMailbox, sendableAddresses } from '../lib/db';
 import { domainOf, isEmail, now, parseJSON, uid } from '../lib/util';
 import { deleteThreadPermanently } from './threads';
+import { getRegistration, saveRegistration } from '../lib/registration';
 import { addRule, getJunkSettings, listRules, saveJunkSettings, type JunkSettings } from '../lib/security';
 
 const settings = new Hono<AppEnv>();
@@ -150,6 +151,14 @@ settings.delete('/mailboxes/:id', requireAdmin, async (c) => {
 });
 
 // ================= 用户（管理员） =================
+
+settings.get('/registration', requireAdmin, async (c) => c.json(await getRegistration(c.env)));
+
+settings.patch('/registration', requireAdmin, async (c) => {
+  const b = await c.req.json<{ enabled?: boolean; domains?: string[] }>();
+  await saveRegistration(c.env, { enabled: !!b.enabled, domains: Array.isArray(b.domains) ? b.domains : [] });
+  return c.json(await getRegistration(c.env));
+});
 
 settings.get('/users', requireAdmin, async (c) => {
   const { results } = await c.env.DB.prepare(
