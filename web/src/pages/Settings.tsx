@@ -2,8 +2,11 @@ import {
   AtSign,
   Bot,
   CheckCircle2,
+  ChevronRight,
   Copy,
+  Download,
   Globe,
+  Info,
   KeyRound,
   Monitor,
   Moon,
@@ -1418,23 +1421,7 @@ function MailClients() {
         </Row>
       </Group>
 
-      <Group title="快速设置">
-        <Row
-          first
-          label="iPhone / iPad / Mac"
-          hint="下载描述文件后，在「设置 → 已下载的描述文件」中安装，按提示输入客户端密码。用描述文件就不用看下面的手动步骤"
-        >
-          <button
-            className="btn !h-7"
-            disabled={!data.enabled}
-            onClick={() => downloadFile('/sync/mobileconfig', 'cloud-mail.mobileconfig').catch((e) => toast(e.message, 'error'))}
-          >
-            下载描述文件
-          </button>
-        </Row>
-      </Group>
-
-      <ClientGuide host={host} username={data.username} ports={data.ports} />
+      <ClientGuide host={host} username={data.username} ports={data.ports} enabled={data.enabled} />
 
       <Group title="说明">
         <div className="space-y-1.5 p-4 text-[13px] text-fg-2">
@@ -1465,89 +1452,140 @@ function MailClients() {
 
 type GuideKey = 'ios' | 'mac' | 'outlook' | 'outlook-mobile' | 'gmail' | 'thunderbird';
 
-function ClientGuide({ host, username, ports }: { host: string; username: string; ports: ClientConfig['ports'] }) {
-  const [tab, setTab] = useState<GuideKey>('ios');
-  const imap = `${host}，端口 ${ports.imap}，SSL/TLS`;
-  const smtp = `${host}，端口 ${ports.smtp}，SSL/TLS（或 ${ports.submission}，STARTTLS）`;
-  const B = ({ children }: { children: ReactNode }) => <b className="font-medium text-fg">{children}</b>;
-  const M = ({ children }: { children: ReactNode }) => <code className="rounded bg-surface-2 px-1 py-0.5 font-mono text-[12px] text-fg">{children}</code>;
+/** 菜单路径：设置 › 邮件 › 账户 */
+function MenuPath({ items }: { items: string[] }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1 align-baseline font-medium text-fg">
+      {items.map((it, i) => (
+        <span key={i} className="inline-flex items-center gap-x-1">
+          {i > 0 && <ChevronRight size={12} className="text-fg-3" />}
+          {it}
+        </span>
+      ))}
+    </span>
+  );
+}
 
-  const guides: Record<GuideKey, { label: string; steps: ReactNode[]; note?: ReactNode }> = {
+function ClientGuide({ host, username, ports, enabled }: { host: string; username: string; ports: ClientConfig['ports']; enabled: boolean }) {
+  const toast = useToast();
+  const [tab, setTab] = useState<GuideKey>('ios');
+  const V = ({ children }: { children: string }) => (
+    <button
+      type="button"
+      title="点击复制"
+      onClick={() => navigator.clipboard.writeText(children).then(() => toast('已复制', 'success'))}
+      className="mx-0.5 inline-flex items-center rounded-md bg-surface-2 px-1.5 align-baseline font-mono text-[12px] leading-5 text-fg transition-colors hover:bg-accent-soft hover:text-accent"
+    >
+      {children}
+    </button>
+  );
+  const P = ({ children }: { children: string }) => <MenuPath items={children.split(' > ')} />;
+  const pwd = <span className="font-medium text-fg">客户端密码</span>;
+
+  const guides: Record<GuideKey, { label: string; profile?: boolean; steps: ReactNode[]; note?: ReactNode }> = {
     ios: {
       label: 'iPhone / iPad',
+      profile: true,
       steps: [
-        <>打开 <B>设置 → App → 邮件 → 邮件账户 → 添加账户</B>，选 <B>其他 → 添加邮件账户</B>。iOS 17 及更早版本在 <B>设置 → 邮件 → 账户</B>。</>,
-        <>姓名随意，电子邮件填 <M>{username}</M>，密码填客户端密码，点 <B>下一页</B>。</>,
-        <>顶部选 <B>IMAP</B>。收件服务器和发件服务器的主机名都填 <M>{host}</M>，用户名都填 <M>{username}</M>，密码都填客户端密码。</>,
-        <>点 <B>下一页</B>，验证通过后保存。iOS 会自动使用 SSL，端口不用改。</>,
+        <>打开 <P>{'设置 > App > 邮件 > 邮件账户'}</P>，点「添加账户」，选「其他」再选「添加邮件账户」。</>,
+        <>电子邮件填 <V>{username}</V>，密码填{pwd}，点「下一页」。</>,
+        <>顶部选 IMAP。收件和发件服务器的主机名都填 <V>{host}</V>，用户名都填 <V>{username}</V>，密码都填{pwd}。</>,
+        <>点「下一页」，验证通过后存储。iOS 会自动使用 SSL，端口不用改。</>,
       ],
+      note: <>iOS 17 及更早版本的入口在 <P>{'设置 > 邮件 > 账户'}</P>。</>,
     },
     mac: {
       label: 'Mac 邮件',
+      profile: true,
       steps: [
-        <>打开 <B>邮件 → 添加账户</B>，选 <B>其他邮件账户</B>，点 <B>继续</B>。</>,
-        <>填姓名、电子邮件 <M>{username}</M> 和客户端密码，点 <B>登录</B>。</>,
-        <>提示「无法验证账户名或密码」时会展开更多选项：账户类型选 <B>IMAP</B>，收件服务器和发件服务器都填 <M>{host}</M>，用户名填 <M>{username}</M>。</>,
-        <>点 <B>登录</B> 完成。如果仍失败，到 <B>邮件 → 设置 → 账户 → 服务器设置</B>，取消「自动管理连接设置」，收件端口填 {ports.imap}、发件端口填 {ports.smtp}，都勾选 TLS/SSL。</>,
+        <>打开「邮件」App，在菜单栏选 <P>{'邮件 > 添加账户'}</P>，选「其他邮件账户」。</>,
+        <>填入电子邮件 <V>{username}</V> 和{pwd}，点「登录」。</>,
+        <>提示无法验证时会展开更多选项：账户类型选 IMAP，收件和发件服务器都填 <V>{host}</V>。</>,
+        <>再次点「登录」完成。</>,
       ],
+      note: <>仍然失败时，到 <P>{'邮件 > 设置 > 账户 > 服务器设置'}</P>，关闭「自动管理连接设置」，收件端口填 {ports.imap}、发件端口填 {ports.smtp}，并勾选 TLS/SSL。</>,
     },
     outlook: {
       label: 'Outlook 电脑版',
       steps: [
-        <>新版 Outlook（Windows / Mac）：<B>设置 → 账户 → 添加账户</B>；经典版 Outlook：<B>文件 → 添加账户</B>。</>,
-        <>输入 <M>{username}</M>。经典版点 <B>高级选项</B>，勾选 <B>让我手动设置我的账户</B>，再点 <B>连接</B>。</>,
-        <>账户类型选 <B>IMAP</B>。</>,
-        <>收件服务器 <M>{host}</M>，端口 {ports.imap}，加密方式 <B>SSL/TLS</B>；发件服务器 <M>{host}</M>，端口 {ports.smtp}，加密方式 <B>SSL/TLS</B>。</>,
-        <>密码填客户端密码，点 <B>连接</B>。</>,
+        <>新版 Outlook 打开 <P>{'设置 > 账户 > 添加账户'}</P>；经典版打开 <P>{'文件 > 添加账户'}</P>。</>,
+        <>输入 <V>{username}</V>。经典版先点「高级选项」，勾选「让我手动设置我的账户」。</>,
+        <>账户类型选 IMAP。</>,
+        <>收件服务器 <V>{host}</V>，端口 {ports.imap}，加密 SSL/TLS；发件服务器 <V>{host}</V>，端口 {ports.smtp}，加密 SSL/TLS。</>,
+        <>密码填{pwd}，点「连接」。</>,
       ],
-      note: <>新版 Outlook 可能提示账户会通过 Microsoft 云同步，这是 Outlook 自身的机制，选继续即可。</>,
+      note: <>新版 Outlook 可能提示账户数据会经 Microsoft 云同步，这是 Outlook 自身的机制，继续即可。</>,
     },
     'outlook-mobile': {
       label: 'Outlook 手机版',
       steps: [
-        <>打开 Outlook，点左上角头像 → <B>添加账户</B>（加号图标）→ <B>添加电子邮件账户</B>。</>,
-        <>输入 <M>{username}</M>，点 <B>继续</B>；如果出现账户类型列表，选 <B>IMAP</B>（可能在「手动设置账户」里）。</>,
-        <>打开 <B>高级设置</B>：IMAP 主机名 <M>{host}</M>、SMTP 主机名 <M>{host}</M>，用户名都填 <M>{username}</M>，密码都填客户端密码。</>,
-        <>点右上角 <B>✓</B> 完成。</>,
+        <>点左上角头像，再点「添加账户」，选「添加电子邮件账户」。</>,
+        <>输入 <V>{username}</V> 并继续。出现账户类型时选 IMAP，它可能在「手动设置账户」里。</>,
+        <>打开「高级设置」：IMAP 和 SMTP 主机名都填 <V>{host}</V>，用户名都填 <V>{username}</V>，密码都填{pwd}。</>,
+        <>点右上角的勾号完成。</>,
       ],
     },
     gmail: {
       label: 'Gmail App',
       steps: [
-        <>Gmail App 点头像 → <B>添加另一个账号</B> → <B>其他</B>。</>,
-        <>输入 <M>{username}</M>，选 <B>手动设置</B>，类型选 <B>个人（IMAP）</B>。</>,
-        <>密码填客户端密码。接收服务器填 <M>{host}</M>，端口 {ports.imap}，安全类型 <B>SSL/TLS</B>。</>,
-        <>外发服务器填 <M>{host}</M>，端口 {ports.smtp}，安全类型 <B>SSL/TLS</B>，开启「需要登录」，用户名和密码同上。</>,
+        <>点右上角头像，选「添加另一个账号」，再选「其他」。</>,
+        <>输入 <V>{username}</V>，点「手动设置」，类型选「个人（IMAP）」，密码填{pwd}。</>,
+        <>接收服务器填 <V>{host}</V>，端口 {ports.imap}，安全类型 SSL/TLS。</>,
+        <>外发服务器填 <V>{host}</V>，端口 {ports.smtp}，安全类型 SSL/TLS，开启「需要登录」，用户名和密码同上。</>,
       ],
-      note: <>iOS 版 Gmail App 不支持添加 IMAP 账户，iPhone 请用自带的邮件或 Outlook。</>,
+      note: <>iOS 版 Gmail App 不支持添加 IMAP 账户，iPhone 上请用自带的邮件或 Outlook。</>,
     },
     thunderbird: {
       label: 'Thunderbird',
       steps: [
-        <>打开 <B>账户设置 → 账户操作 → 添加邮件账户</B>。</>,
-        <>填姓名、电子邮件 <M>{username}</M> 和客户端密码，点 <B>继续</B>。</>,
-        <>Thunderbird 会自动找到 <M>{host}</M> 的 IMAP 和 SMTP 设置，确认后点 <B>完成</B>。</>,
+        <>打开 <P>{'账户设置 > 账户操作 > 添加邮件账户'}</P>。</>,
+        <>填入电子邮件 <V>{username}</V> 和{pwd}，点「继续」。</>,
+        <>Thunderbird 会自动找到 <V>{host}</V> 的设置，确认后点「完成」。</>,
       ],
-      note: <>没有自动识别时点「手动配置」，按上面「服务器设置」填写。</>,
+      note: <>没有自动识别时点「手动配置」，按上方「服务器设置」填写。</>,
     },
   };
   const g = guides[tab];
 
   return (
-    <Group title="手动添加步骤" desc="以下步骤中的「客户端密码」指上面生成的密码，不是网页登录密码">
-      <div className="scroll overflow-x-auto px-4 pt-4">
+    <Group title="添加到邮件 App" desc="选择你使用的 App，按步骤操作。灰底的内容点一下就能复制">
+      <div className="scroll overflow-x-auto px-4 pb-1 pt-4">
         <Segmented value={tab} onChange={setTab} options={(Object.keys(guides) as GuideKey[]).map((k) => ({ value: k, label: guides[k].label }))} />
       </div>
-      <ol className="list-decimal space-y-2 py-4 pl-9 pr-4 text-[13px] leading-relaxed text-fg-2 marker:text-fg-3">
+
+      {g.profile && (
+        <div className="mx-4 mt-4 flex items-center gap-3 rounded-xl bg-accent-soft px-4 py-3">
+          <Download size={18} className="shrink-0 text-accent" />
+          <div className="min-w-0 flex-1">
+            <div className="text-[13.5px] font-medium">推荐：用描述文件一键添加</div>
+            <div className="t-footnote mt-0.5 text-fg-2">下载后到「设置 › 已下载的描述文件」安装，输入客户端密码即可，不用看下面的步骤</div>
+          </div>
+          <button
+            className="btn btn-primary !h-7 shrink-0"
+            disabled={!enabled}
+            onClick={() => downloadFile('/sync/mobileconfig', 'cloud-mail.mobileconfig').catch((e) => toast(e.message, 'error'))}
+          >
+            下载
+          </button>
+        </div>
+      )}
+
+      <ol className="px-4 pb-2 pt-4">
         {g.steps.map((step, i) => (
-          <li key={i}>{step}</li>
+          <li key={i} className="relative flex gap-3.5 pb-4">
+            {i < g.steps.length - 1 && <span aria-hidden className="absolute bottom-0 left-[11px] top-7 w-px bg-line" />}
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[12px] font-semibold tabular-nums text-accent">{i + 1}</span>
+            <p className="min-w-0 flex-1 pt-0.5 text-[13.5px] leading-6 text-fg-2">{step}</p>
+          </li>
         ))}
       </ol>
-      <div className="border-t border-line px-4 py-3 text-[12.5px] leading-relaxed text-fg-3">
-        <div>收件（IMAP）：{imap}</div>
-        <div>发件（SMTP）：{smtp}，需要身份验证</div>
-        {g.note && <div className="mt-1.5">{g.note}</div>}
-      </div>
+
+      {g.note && (
+        <div className="hairline-t flex gap-2.5 px-4 py-3 text-[12.5px] leading-5 text-fg-2">
+          <Info size={14} className="mt-0.5 shrink-0 text-fg-3" />
+          <div>{g.note}</div>
+        </div>
+      )}
     </Group>
   );
 }
