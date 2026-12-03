@@ -461,6 +461,8 @@ curl -X POST https://mail.msfts.org/api/send -H "X-API-Key: cm_xxx" -H "Content-
 | GET | `/sync/folders` | 各文件夹的邮件数、未读数、`uidNext`、`uidValidity` |
 | GET | `/sync/folders/:folder/messages` | 文件夹内全部邮件：`id` `uid` `seen` `flagged` `draft` `size` `date` |
 | GET | `/sync/messages/:id/raw` | 邮件原文（`message/rfc822`） |
+| POST | `/sync/messages/raw` | 批量取原文，`{ids}` 最多 50 封；响应为连续的 `<id> <字节数>\n` + 原文 |
+| GET | `/sync/state` | 变化标记，邮件新增、移动、删除、已读、星标变化时改变 |
 | POST | `/sync/flags` | `{ids, seen?, flagged?}` |
 | POST | `/sync/move` | `{ids, folder}`，移动所在线程 |
 | POST | `/sync/expunge` | `{ids, folder}`：垃圾箱里彻底删除，其他文件夹移到垃圾箱，草稿直接删除 |
@@ -717,9 +719,11 @@ docker build -t cloud-mail-gateway . && GATEWAY_IMAGE=cloud-mail-gateway docker 
 | `SUBMISSION_PORT` | 587 | SMTP STARTTLS，仅在有证书时启用 |
 | `HOSTNAME_PUBLIC` | `localhost` | SMTP 问候语里的主机名 |
 | `BIND_HOST` | 有证书时 `0.0.0.0`，否则 `127.0.0.1` | 监听地址 |
-| `IMAP_IDLE_POLL_MS` | 20000 | IDLE 时检查新邮件的间隔 |
+| `IMAP_IDLE_POLL_MS` | 5000 | IDLE 时检查变化的间隔；只请求一次轻量的 `/sync/state`，有变化才重新拉列表 |
 | `IMAP_CACHE_MB` | 128 | 邮件原文内存缓存上限 |
-| `IMAP_FETCH_CONCURRENCY` | 8 | 客户端一次取多封邮件时，同时向 Worker 下载的封数 |
+| `IMAP_FETCH_BATCH` | 25 | 一次批量请求下载的邮件数 |
+| `IMAP_FETCH_CONCURRENCY` | 4 | 同时在途的批量请求数 |
+| `IMAP_PREFETCH` | 50 | 选中文件夹后后台预取的最新邮件数，0 关闭 |
 
 Docker 镜像里 `IMAP_PORT`、`SMTP_PORT`、`SUBMISSION_PORT` 分别设为 1993、1465、1587，由 compose 映射到主机的 993、465、587。
 
@@ -738,7 +742,7 @@ cd gateway && npm install && npm run dev
 - Cloud-Mail 按会话管理文件夹，所以在客户端移动或删除一封邮件，会移动它所在的整个会话。
 - 在垃圾箱里删除是彻底删除；在其他文件夹删除是移到垃圾箱。
 - 客户端发出的邮件经 Resend 投递，出现在「已发送」；客户端再往「已发送」存副本时按 Message-ID 去重。
-- 支持 IDLE，新邮件约 20 秒内推送。
+- 支持 IDLE，新邮件约 5 秒内推送。
 
 ---
 
@@ -759,7 +763,7 @@ cd gateway && npm install && npm run dev
 | 日志 `client password rejected by Cloud-Mail` | 客户端密码已吊销或复制不完整 | 重新生成一个 |
 | 日志 `[auth] error ... HTTP 403` | 网关调用 Worker 时被 Cloudflare 质询 | 按第 7 步加 WAF 规则，用验证命令确认返回 401 |
 | 日志 `locked out` 或客户端提示失败次数过多 | 同一 IP 连续失败 5 次，锁定 15 分钟 | 修好原因后 `docker compose restart gateway` 清除锁定 |
-| 客户端同步、下载邮件很慢 | 每封邮件都要经网关请求一次 Worker，Worker 再查好几次 D1，网关、Worker、D1 不在一个地区时延迟会叠加 | 网关已并发下载并缓存登录结果，更新到最新镜像；`wrangler.toml` 开启 `[placement] mode = "smart"` 让 Worker 靠近 D1 运行 |
+| 客户端同步、下载邮件很慢 | 每封邮件都要经网关请求一次 Worker，Worker 再查好几次 D1，网关、Worker、D1 不在一个地区时延迟会叠加 | 更新到最新镜像：网关批量并发下载、预取最新邮件、缓存登录结果；Worker 缓存 Key 校验、文件夹统计一次查询；`wrangler.toml` 开启 `[placement] mode = "smart"` 让 Worker 靠近 D1 运行 |
 | 服务器重启后网关没起来 | Docker 服务没设开机启动 | `sudo systemctl enable --now docker containerd` |
 
 查看登录相关日志：

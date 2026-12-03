@@ -57,10 +57,24 @@ function asFolder(name: string): Folder {
 }
 
 /** IMAP 只同步登录地址对应的邮箱（与网页侧边栏一致）；找不到时退回全部可访问邮箱 */
+// 邮箱列表很少变化，isolate 内缓存 30 秒，省掉每个请求的一次查询
+const boxCache = new Map<string, { boxes: MailboxRow[]; exp: number }>();
+
 async function syncBoxes(env: Env, user: AuthUser): Promise<MailboxRow[]> {
-  const boxes = await accessibleMailboxes(env, user);
-  const own = boxes.filter((b) => b.address.toLowerCase() === user.email.toLowerCase());
-  return own.length ? own : boxes;
+  const key = `${user.id}:${user.email}`;
+  const hit = boxCache.get(key);
+  if (hit && hit.exp > Date.now()) return hit.boxes;
+  const all = await accessibleMailboxes(env, user);
+  const own = all.filter((b) => b.address.toLowerCase() === user.email.toLowerCase());
+  const boxes = own.length ? own : all;
+  if (boxCache.size > 200) boxCache.clear();
+  boxCache.set(key, { boxes, exp: Date.now() + 30_000 });
+  return boxes;
+}
+
+/** 当前用户可同步的全部邮件（含自己的草稿）的 WHERE 条件 */
+function scopeWhere(boxes: MailboxRow[]) {
+  return `(m.mailbox_id IN (${inClause(boxes.length)}) AND (m.status <> 'draft' OR m.user_id = ?))`;
 }
 
 async function folderQuery(env: Env, user: AuthUser, folder: Folder, select: string, extra = '', extraBinds: unknown[] = []) {
@@ -93,20 +107,51 @@ async function ownedMessages(env: Env, user: AuthUser, ids: string[]) {
 
 sync.get('/folders', async (c) => {
   const user = currentUser(c);
-  const maxUid = await c.env.DB.prepare('SELECT COALESCE(MAX(uid), 0) AS n FROM messages').first<{ n: number }>();
-  const out = [];
-  for (const f of FOLDERS) {
-    const [r] = await folderQuery(c.env, user, f, `COUNT(*) AS total, SUM(CASE WHEN m.is_read = 0 THEN 1 ELSE 0 END) AS unseen`);
-    out.push({
-      name: f,
-      specialUse: SPECIAL_USE[f],
-      total: Number(r?.total || 0),
-      unseen: Number(r?.unseen || 0),
-      uidNext: (maxUid?.n || 0) + 1,
-      uidValidity: 1,
-    });
+  const boxes = await syncBoxes(c.env, user);
+  // 一次查询算出全部文件夹的总数和未读数
+  const cols = FOLDERS.map((f, i) => {
+    const cond = WHERE[f].replace('m.user_id = ?', 'm.user_id = ?1');
+    return `SUM(CASE WHEN ${cond} THEN 1 ELSE 0 END) AS t${i}, SUM(CASE WHEN ${cond} AND m.is_read = 0 THEN 1 ELSE 0 END) AS u${i}`;
+  });
+  let r: Record<string, number> | null = null;
+  if (boxes.length) {
+    const ph = boxes.map((_, i) => `?${i + 2}`).join(',');
+    r = await c.env.DB.prepare(
+      `SELECT ${cols.join(', ')}, (SELECT COALESCE(MAX(uid), 0) FROM messages) AS mx
+       FROM messages m LEFT JOIN threads t ON t.id = m.thread_id
+       WHERE m.mailbox_id IN (${ph}) AND (m.status <> 'draft' OR m.user_id = ?1)`,
+    )
+      .bind(user.id, ...boxes.map((b) => b.id))
+      .first<Record<string, number>>();
   }
+  const maxUid = Number(r?.mx || 0);
+  const out = FOLDERS.map((f, i) => ({
+    name: f,
+    specialUse: SPECIAL_USE[f],
+    total: Number(r?.[`t${i}`] || 0),
+    unseen: f === 'Sent' || f === 'Drafts' ? 0 : Number(r?.[`u${i}`] || 0),
+    uidNext: maxUid + 1,
+    uidValidity: 1,
+  }));
   return c.json({ folders: out, email: user.email });
+});
+
+/**
+ * 变化标记：任何新邮件、移动、删除、已读、星标都会改变返回的 state。
+ * 网关在 IDLE 时每几秒调用一次，只有变化时才重新拉取邮件列表。
+ */
+sync.get('/state', async (c) => {
+  const user = currentUser(c);
+  const boxes = await syncBoxes(c.env, user);
+  if (!boxes.length) return c.json({ state: 'empty' });
+  const r = await c.env.DB.prepare(
+    `SELECT COALESCE(MAX(m.uid), 0) AS mx, COUNT(*) AS n, COALESCE(SUM(m.is_read), 0) AS rd,
+            COALESCE(SUM(t.is_starred), 0) AS st, COALESCE(MAX(m.updated_at), 0) AS up
+     FROM messages m LEFT JOIN threads t ON t.id = m.thread_id WHERE ${scopeWhere(boxes)}`,
+  )
+    .bind(...boxes.map((b) => b.id), user.id)
+    .first<Record<string, number>>();
+  return c.json({ state: `${r?.mx}.${r?.n}.${r?.rd}.${r?.st}.${r?.up}` });
 });
 
 /** 文件夹内全部邮件的 UID、标记、大小、时间（按 UID 升序） */
@@ -135,39 +180,36 @@ sync.get('/folders/:folder/messages', async (c) => {
 
 // ---------------- 邮件原文 ----------------
 
-sync.get('/messages/:id/raw', async (c) => {
-  const user = currentUser(c);
-  const [m] = await ownedMessages(c.env, user, [c.req.param('id')]);
-  if (!m) throw new HttpError(404, '邮件不存在');
-  const row = await c.env.DB.prepare('SELECT * FROM messages WHERE id = ?').bind(m.id).first<Record<string, unknown>>();
-  if (!row) throw new HttpError(404, '邮件不存在');
-
+/** 生成一封邮件的 RFC 822 原文：有存档的 .eml 直接读 R2，没有（草稿 / 关闭了发件归档）就用正文和附件重新生成 */
+async function rawOf(env: Env, user: AuthUser, row: Record<string, unknown>): Promise<Uint8Array> {
   if (row.raw_r2_key) {
-    const obj = await c.env.BUCKET.get(row.raw_r2_key as string);
-    if (obj) return new Response(obj.body, { headers: { 'Content-Type': 'message/rfc822' } });
+    const obj = await env.BUCKET.get(row.raw_r2_key as string);
+    if (obj) return new Uint8Array(await obj.arrayBuffer());
   }
-  // 没有原文（草稿 / 关闭了发件归档）：用已存的正文和附件重新生成
-  const body = await loadBody(c.env, row as { body_text: string | null; body_html: string | null; body_r2_key: string | null });
+  const body = await loadBody(env, row as { body_text: string | null; body_html: string | null; body_r2_key: string | null });
   let text = body.text || '';
   let html = body.html;
   if (row.status === 'draft') {
     text = (row.body_source as string) || '';
     html = row.body_mode === 'markdown' ? renderMarkdownEmail(text) : null;
   }
-  const { results: atts } = await c.env.DB.prepare('SELECT filename, mime_type, r2_key FROM attachments WHERE message_id = ?')
-    .bind(m.id)
+  const { results: atts } = await env.DB.prepare('SELECT filename, mime_type, r2_key FROM attachments WHERE message_id = ?')
+    .bind(row.id)
     .all<{ filename: string; mime_type: string; r2_key: string }>();
-  const attachments = [];
-  for (const a of atts) {
-    const obj = await c.env.BUCKET.get(a.r2_key);
-    if (obj) attachments.push({ filename: a.filename, contentType: a.mime_type, content: new Uint8Array(await obj.arrayBuffer()) });
-  }
+  const attachments = (
+    await Promise.all(
+      atts.map(async (a) => {
+        const obj = await env.BUCKET.get(a.r2_key);
+        return obj ? { filename: a.filename, contentType: a.mime_type, content: new Uint8Array(await obj.arrayBuffer()) } : null;
+      }),
+    )
+  ).filter((x): x is NonNullable<typeof x> => !!x);
   const mime = buildMime({
     from: { name: (row.from_name as string) || '', address: (row.from_address as string) || user.email },
     to: parseJSON<Address[]>(row.to_addrs as string, []),
     cc: parseJSON<Address[]>(row.cc_addrs as string, []),
     subject: (row.subject as string) || '',
-    messageId: (row.message_id_header as string) || `${m.id}@cloud-mail`,
+    messageId: (row.message_id_header as string) || `${row.id}@cloud-mail`,
     inReplyTo: (row.in_reply_to as string) || null,
     references: ((row.references_header as string) || '').split(/\s+/).filter(Boolean),
     date: new Date(Number(row.received_at || row.sent_at || row.updated_at || row.created_at)),
@@ -175,7 +217,51 @@ sync.get('/messages/:id/raw', async (c) => {
     html,
     attachments,
   });
-  return new Response(mime, { headers: { 'Content-Type': 'message/rfc822' } });
+  return new TextEncoder().encode(mime);
+}
+
+/** 读取多封邮件的完整行，同时校验归属 */
+async function ownedRows(env: Env, user: AuthUser, ids: string[]) {
+  if (!ids.length) return [];
+  const boxes = await syncBoxes(env, user);
+  if (!boxes.length) return [];
+  const { results } = await env.DB.prepare(`SELECT m.* FROM messages m WHERE m.id IN (${inClause(ids.length)}) AND ${scopeWhere(boxes)}`)
+    .bind(...ids, ...boxes.map((b) => b.id), user.id)
+    .all<Record<string, unknown>>();
+  return results;
+}
+
+sync.get('/messages/:id/raw', async (c) => {
+  const user = currentUser(c);
+  const [row] = await ownedRows(c.env, user, [c.req.param('id')]);
+  if (!row) throw new HttpError(404, '邮件不存在');
+  return new Response(await rawOf(c.env, user, row), { headers: { 'Content-Type': 'message/rfc822' } });
+});
+
+/**
+ * 批量取原文：POST {ids}，最多 50 封。响应是连续的帧：
+ *   "<id> <字节数>\n" + 原文字节
+ * 找不到或无权访问的邮件不出现在响应里。
+ */
+sync.post('/messages/raw', async (c) => {
+  const user = currentUser(c);
+  const { ids } = await c.req.json<{ ids: string[] }>();
+  const list = [...new Set((ids || []).map(String))].slice(0, 50);
+  const rows = await ownedRows(c.env, user, list);
+  const raws = await Promise.all(rows.map((r) => rawOf(c.env, user, r)));
+  const enc = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  rows.forEach((r, i) => {
+    parts.push(enc.encode(`${r.id} ${raws[i].byteLength}\n`), raws[i]);
+  });
+  const total = parts.reduce((n, p) => n + p.byteLength, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.byteLength;
+  }
+  return new Response(out, { headers: { 'Content-Type': 'application/octet-stream' } });
 });
 
 // ---------------- 标记、移动、删除 ----------------

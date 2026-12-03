@@ -64,8 +64,26 @@ async function authByJwt(env: Env, token: string): Promise<AuthUser | null> {
   return { id: u.id, email: u.email, name: u.name, role: u.role, default_from: u.default_from, via: 'jwt' };
 }
 
+/**
+ * API Key 校验结果在当前 isolate 内缓存 60 秒：邮件客户端经网关每个操作都会带 Key，
+ * 省掉每次请求的一次数据库查询。吊销后最多 60 秒内失效。
+ */
+const keyCache = new Map<string, { user: AuthUser; exp: number }>();
+const KEY_CACHE_MS = 60_000;
+
 async function authByApiKey(env: Env, key: string): Promise<AuthUser | null> {
   const hash = await sha256Hex(key);
+  const hit = keyCache.get(hash);
+  if (hit && hit.exp > now()) return hit.user;
+  const user = await lookupApiKey(env, hash);
+  if (user) {
+    if (keyCache.size > 500) keyCache.clear();
+    keyCache.set(hash, { user, exp: now() + KEY_CACHE_MS });
+  } else keyCache.delete(hash);
+  return user;
+}
+
+async function lookupApiKey(env: Env, hash: string): Promise<AuthUser | null> {
   const row = await env.DB.prepare(
     `SELECT k.id AS key_id, k.expires_at, k.revoked_at, k.last_used_at, u.id, u.email, u.name, u.role, u.default_from, u.is_active, u.token_version
      FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?`,

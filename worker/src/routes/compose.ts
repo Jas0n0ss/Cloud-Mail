@@ -202,14 +202,15 @@ export async function deliverAndStore(env: Env, user: AuthUser, d: DeliverInput)
   const result = await sendEmail(env, { from: fromAddr, to, cc, bcc, subject, text, html, headers, attachments });
 
   const ts = now();
-  // 归档标准 MIME 到 R2
+  // 发信成功后，归档原文、复制附件、找线程、存正文互不依赖，并发执行
   let rawKey: string | null = null;
   let size = text.length + (html?.length || 0) + total;
+  const writes: Promise<unknown>[] = [];
   if ((env.ARCHIVE_SENT_TO_R2 || 'true') !== 'false') {
     const mime = buildMime({ from: fromAddr, to, cc, subject, messageId: messageIdHeader, inReplyTo, references, text, html, attachments });
     const { year, month } = yearMonth(ts);
     rawKey = `emails/${year}/${month}/${fileKeySafeMsgId(messageIdHeader)}.eml`;
-    await env.BUCKET.put(rawKey, mime, { httpMetadata: { contentType: 'message/rfc822' } });
+    writes.push(env.BUCKET.put(rawKey, mime, { httpMetadata: { contentType: 'message/rfc822' } }));
     size = mime.length;
   }
 
@@ -221,13 +222,20 @@ export async function deliverAndStore(env: Env, user: AuthUser, d: DeliverInput)
     if (used.has(name)) name = `${used.size + 1}-${name}`;
     used.add(name);
     const key = `attachments/${id}/${name}`;
-    await env.BUCKET.put(key, a.content, { httpMetadata: { contentType: a.contentType } });
+    writes.push(
+      env.BUCKET.put(key, a.content, { httpMetadata: { contentType: a.contentType } }).then(() =>
+        a.srcKey?.startsWith(`uploads/${user.id}/`) ? env.BUCKET.delete(a.srcKey) : undefined,
+      ),
+    );
     attRows.push({ id: uid('att'), name, mime: a.contentType, size: a.content.byteLength, key });
-    if (a.srcKey?.startsWith(`uploads/${user.id}/`)) await env.BUCKET.delete(a.srcKey);
   }
 
-  if (!threadId) threadId = await findOrCreateThread(env, { mailboxId: storeBox.id, subject, inReplyTo, references, ts });
-  const stored = await storeBody(env, id, text, html);
+  const [tid, stored] = await Promise.all([
+    threadId ? Promise.resolve(threadId) : findOrCreateThread(env, { mailboxId: storeBox.id, subject, inReplyTo, references, ts }),
+    storeBody(env, id, text, html),
+    ...writes,
+  ]);
+  threadId = tid as string;
   await env.DB.batch([
     env.DB.prepare(
       `INSERT INTO messages (id, thread_id, mailbox_id, user_id, message_id_header, in_reply_to, references_header, direction, status,

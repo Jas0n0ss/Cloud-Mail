@@ -12,7 +12,7 @@ import { bodystructure, envelope, istr, joinParts, listParts, MimeMessage } from
 const CAPS = 'IMAP4rev1 LITERAL+ SASL-IR AUTH=PLAIN IDLE UIDPLUS MOVE NAMESPACE ID ENABLE UNSELECT SPECIAL-USE CHILDREN';
 const FOLDERS = ['INBOX', 'Sent', 'Drafts', 'Archive', 'Junk', 'Trash'];
 const SPECIAL = { Sent: '\\Sent', Drafts: '\\Drafts', Archive: '\\Archive', Junk: '\\Junk', Trash: '\\Trash' };
-const IDLE_POLL_MS = Number(process.env.IMAP_IDLE_POLL_MS || 20_000);
+const IDLE_POLL_MS = Number(process.env.IMAP_IDLE_POLL_MS || 5_000);
 const AUTOLOGOUT_MS = 30 * 60_000;
 const MAX_LITERAL = 50 * 1024 * 1024;
 
@@ -25,43 +25,92 @@ let cacheBytes = 0;
 const inflight = new Map();
 
 async function loadMessage(session, m) {
-  const key = `${session.email}:${m.id}:${m.uid}`;
-  const hit = cache.get(key);
-  if (hit) {
-    cache.delete(key);
-    cache.set(key, hit);
-    return hit;
+  const [p] = loadMany(session, [m]);
+  return p;
+}
+
+/**
+ * 按顺序产出一批邮件的原文。未缓存的邮件每 BATCH 封合并成一次批量请求，
+ * 同时最多 PIPELINE 个批次在途：前一批在发送给客户端时，后面几批已经在下载。
+ */
+const BATCH = Math.max(1, Number(process.env.IMAP_FETCH_BATCH || 25));
+const PIPELINE = Math.max(1, Number(process.env.IMAP_FETCH_CONCURRENCY || 4));
+
+function cacheKey(session, m) {
+  return `${session.email}:${m.id}:${m.uid}`;
+}
+
+function remember(key, raw) {
+  const msg = new MimeMessage(raw);
+  cache.set(key, msg);
+  cacheBytes += msg.size;
+  while (cacheBytes > CACHE_LIMIT && cache.size > 1) {
+    const [k, v] = cache.entries().next().value;
+    cache.delete(k);
+    cacheBytes -= v.size;
   }
-  // 同一封邮件并发请求时只下载一次
-  if (inflight.has(key)) return inflight.get(key);
-  const p = (async () => {
-    const raw = await session.api.raw(m.id);
-    const msg = new MimeMessage(raw);
-    cache.set(key, msg);
-    cacheBytes += raw.length;
-    while (cacheBytes > CACHE_LIMIT && cache.size > 1) {
-      const [k, v] = cache.entries().next().value;
-      cache.delete(k);
-      cacheBytes -= v.size;
-    }
-    return msg;
-  })();
-  inflight.set(key, p);
-  try {
-    return await p;
-  } finally {
-    inflight.delete(key);
+  return msg;
+}
+
+/** 批量下载（只下载未缓存且不在途的邮件），返回每封邮件的 Promise<MimeMessage> */
+function loadMany(session, msgs) {
+  const need = [];
+  const result = msgs.map((m) => {
+    const key = cacheKey(session, m);
+    const hit = cache.get(key);
+    if (hit) return Promise.resolve(hit);
+    if (inflight.has(key)) return inflight.get(key);
+    let resolve, reject;
+    const p = new Promise((a, b) => ((resolve = a), (reject = b)));
+    p.catch(() => {});
+    inflight.set(key, p);
+    need.push({ m, key, resolve, reject });
+    return p;
+  });
+  if (need.length) {
+    session.api
+      .rawBatch(need.map((x) => x.m.id))
+      .then((map) => {
+        for (const x of need) {
+          inflight.delete(x.key);
+          const raw = map.get(x.m.id);
+          if (raw) x.resolve(remember(x.key, raw));
+          else x.reject(new Error(`message ${x.m.id} not found`));
+        }
+      })
+      .catch((e) => {
+        for (const x of need) {
+          inflight.delete(x.key);
+          x.reject(e);
+        }
+      });
+  }
+  return result;
+}
+
+async function* loadInOrder(session, list) {
+  const batches = [];
+  for (let i = 0; i < list.length; i += BATCH) batches.push(list.slice(i, i + BATCH));
+  const started = [];
+  const start = (i) => {
+    if (i < batches.length && !started[i]) started[i] = loadMany(session, batches[i].map((x) => x.m));
+  };
+  for (let i = 0; i < PIPELINE; i++) start(i);
+  for (let i = 0; i < batches.length; i++) {
+    start(i);
+    const msgs = await Promise.all(started[i]);
+    start(i + PIPELINE);
+    for (let j = 0; j < batches[i].length; j++) yield { ...batches[i][j], msg: msgs[j] };
+    started[i] = null;
   }
 }
 
-/** 并发下载一批邮件原文：每次 FETCH_CONCURRENCY 封，按顺序产出，避免逐封串行等待 */
-const FETCH_CONCURRENCY = Math.max(1, Number(process.env.IMAP_FETCH_CONCURRENCY || 8));
-async function* loadInOrder(session, list) {
-  for (let i = 0; i < list.length; i += FETCH_CONCURRENCY) {
-    const batch = list.slice(i, i + FETCH_CONCURRENCY);
-    const msgs = await Promise.all(batch.map(({ m }) => loadMessage(session, m)));
-    for (let j = 0; j < batch.length; j++) yield { ...batch[j], msg: msgs[j] };
-  }
+/** 选中文件夹后在后台预取最新的若干封，客户端随后的 FETCH 直接命中缓存 */
+const PREFETCH = Number(process.env.IMAP_PREFETCH ?? 50);
+function prefetch(session, msgs) {
+  if (!PREFETCH || !msgs.length) return;
+  const recent = msgs.slice(-PREFETCH).reverse();
+  for (let i = 0; i < recent.length; i += BATCH) loadMany(session, recent.slice(i, i + BATCH));
 }
 
 // ---------------- 命令解析 ----------------
@@ -330,7 +379,7 @@ class Session {
         return this.send(`${tag} OK CAPABILITY completed`);
       case 'NOOP':
       case 'CHECK':
-        if (this.state === 'selected') await this.refresh(true);
+        if (this.state === 'selected') await this.refreshIfChanged(true);
         return this.send(`${tag} OK ${cmd} completed`);
       case 'LOGOUT':
         this.send('* BYE Cloud-Mail IMAP logging out');
@@ -497,10 +546,10 @@ class Session {
     this.sel = null;
     this.state = 'auth';
     if (!f) throw new No('Mailbox does not exist', 'NONEXISTENT');
-    const msgs = await this.loadList(f);
-    const { folders } = await this.folderInfo();
+    const [state, msgs, { folders }] = await Promise.all([this.api.state().catch(() => null), this.loadList(f), this.folderInfo()]);
     const info = folders.find((x) => x.name === f);
-    this.sel = { folder: f, readOnly, msgs, deleted: new Set(), moved: new Set() };
+    this.sel = { folder: f, readOnly, msgs, deleted: new Set(), moved: new Set(), state };
+    prefetch(this, msgs);
     this.state = 'selected';
     this.send('* FLAGS (\\Seen \\Flagged \\Deleted \\Draft \\Answered)');
     this.send(`* OK [PERMANENTFLAGS (\\Seen \\Flagged \\Deleted)] Limited`);
@@ -523,6 +572,15 @@ class Session {
   }
 
   /** 与服务器同步：报告被删除、新增、标记变化的邮件 */
+  /** 先问一次变化标记，没变就不用重新拉取列表 */
+  async refreshIfChanged(report) {
+    if (!this.sel) return;
+    const state = await this.api.state().catch(() => null);
+    if (state && state === this.sel.state) return;
+    await this.refresh(report);
+    if (this.sel) this.sel.state = state;
+  }
+
   async refresh(report) {
     if (!this.sel) return;
     const fresh = await this.loadList(this.sel.folder);
@@ -549,6 +607,7 @@ class Session {
     const known = new Set(cur.map((m) => m.uid));
     const added = fresh.filter((m) => !known.has(m.uid));
     if (added.length) {
+      prefetch(this, added);
       cur.push(...added);
       cur.sort((a, b) => a.uid - b.uid);
       if (report) this.send(`* ${cur.length} EXISTS`);
@@ -941,7 +1000,7 @@ class Session {
       tag,
       timer: setInterval(() => {
         this.enqueue(async () => {
-          if (this.idle && this.state === 'selected') await this.refresh(true);
+          if (this.idle && this.state === 'selected') await this.refreshIfChanged(true);
         });
       }, IDLE_POLL_MS),
     };

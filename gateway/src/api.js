@@ -12,6 +12,8 @@ export class ApiError extends Error {
   }
 }
 
+const stateCache = new Map();
+
 export class Api {
   constructor(key) {
     this.key = key;
@@ -57,6 +59,34 @@ export class Api {
 
   raw(id) {
     return this.req('GET', `/sync/messages/${encodeURIComponent(id)}/raw`, null, true);
+  }
+
+  /** 批量取原文，返回 Map<id, Buffer>。响应帧格式见 Worker 的 POST /sync/messages/raw */
+  async rawBatch(ids) {
+    const buf = await this.req('POST', '/sync/messages/raw', { ids }, true);
+    const out = new Map();
+    let off = 0;
+    while (off < buf.length) {
+      const nl = buf.indexOf(10, off);
+      if (nl < 0) break;
+      const [id, len] = buf.subarray(off, nl).toString('latin1').split(' ');
+      const start = nl + 1;
+      const end = start + Number(len);
+      out.set(id, buf.subarray(start, end));
+      off = end;
+    }
+    return out;
+  }
+
+  /** 变化标记：同一账号的多个连接 2 秒内共用一次请求 */
+  state() {
+    const hit = stateCache.get(this.key);
+    if (hit && Date.now() - hit.at < 2000) return hit.p;
+    const p = this.req('GET', '/sync/state').then((r) => r.state);
+    stateCache.set(this.key, { at: Date.now(), p });
+    p.catch(() => stateCache.delete(this.key));
+    if (stateCache.size > 1000) stateCache.clear();
+    return p;
   }
 
   flags(ids, patch) {
