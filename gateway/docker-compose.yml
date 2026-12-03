@@ -1,18 +1,28 @@
-# 在 VPS 上运行网关。证书用 certbot 申请后挂载进来，例如：
-#   certbot certonly --standalone -d imap.msfts.org
+# Cloud-Mail IMAP / SMTP 网关
+#
+# 用法：
+#   1. 复制 .env.example 为 .env，改成你的域名
+#   2. 申请证书：sudo certbot certonly --standalone -d imap.msfts.org
+#   3. docker compose up -d --build
 services:
   gateway:
     build: .
+    container_name: cloud-mail-gateway
     restart: unless-stopped
     environment:
-      CLOUD_MAIL_URL: https://mail.msfts.org
-      HOSTNAME_PUBLIC: imap.msfts.org
-      TLS_CERT: /etc/letsencrypt/live/imap.msfts.org/fullchain.pem
-      TLS_KEY: /etc/letsencrypt/live/imap.msfts.org/privkey.pem
+      CLOUD_MAIL_URL: ${CLOUD_MAIL_URL:-https://mail.msfts.org}
+      HOSTNAME_PUBLIC: ${MAIL_HOST:-imap.msfts.org}
+      TLS_CERT: /etc/letsencrypt/live/${MAIL_HOST:-imap.msfts.org}/fullchain.pem
+      TLS_KEY: /etc/letsencrypt/live/${MAIL_HOST:-imap.msfts.org}/privkey.pem
     volumes:
-      # 挂载整个目录：live/ 里是指向 archive/ 的符号链接
+      # 挂载整个目录：live/ 里的证书是指向 archive/ 的符号链接
       - /etc/letsencrypt:/etc/letsencrypt:ro
     ports:
-      - "993:993"
-      - "465:465"
-      - "587:587"
+      - "993:993"   # IMAP（SSL/TLS）
+      - "465:465"   # SMTP（SSL/TLS）
+      - "587:587"   # SMTP（STARTTLS）
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
