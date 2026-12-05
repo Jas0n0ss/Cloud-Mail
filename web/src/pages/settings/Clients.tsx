@@ -2,6 +2,7 @@ import { ChevronRight, Copy, Download, Info, Plus } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Modal, Segmented, Spinner, useAsync, useToast } from '../../components/ui';
 import { api, downloadFile } from '../../lib/api';
+import { formatTime } from '../../lib/format';
 import { Group, Row } from './shared';
 
 interface ClientConfig {
@@ -9,6 +10,8 @@ interface ClientConfig {
   host: string | null;
   ports: { imap: number; smtp: number; submission: number };
   username: string;
+  /** 网关健康状态（仅管理员） */
+  health: { ok: boolean; fails: number; checkedAt: number; since: number; error: string | null } | null;
 }
 
 export function MailClients() {
@@ -48,6 +51,17 @@ export function MailClients() {
       {!data.enabled && (
         <div className="card mb-5 rounded-2xl p-4 text-[13px] text-fg-2">
           IMAP / SMTP 网关还没有部署。部署后在 Worker 环境变量里设置 <code>MAIL_CLIENT_HOST</code>，这里会显示服务器地址，客户端也能自动识别。部署方法见仓库里的 DEPLOY.md。
+        </div>
+      )}
+      {data.health && (
+        <div className={`card mb-5 flex items-start gap-2.5 rounded-2xl p-4 text-[13px] ${data.health.ok ? 'text-fg-2' : 'text-danger'}`}>
+          <span className={`mt-1.5 h-2 w-2 flex-none rounded-full ${data.health.ok ? 'bg-success' : 'bg-danger'}`} />
+          <span>
+            {data.health.ok
+              ? `网关运行正常，${formatTime(data.health.since)} 起持续可用。每 5 分钟检查一次，连续失败 3 次会发邮件给管理员。`
+              : `网关从 ${formatTime(data.health.since)} 起无法访问（${data.health.error}），邮件客户端可能收发不了邮件。`}
+            <span className="text-fg-3"> 最近检查：{formatTime(data.health.checkedAt)}</span>
+          </span>
         </div>
       )}
       <Group

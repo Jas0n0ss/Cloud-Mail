@@ -20,6 +20,7 @@ import type { Address, AppEnv, AuthUser, Env } from '../env';
 import { currentUser, HttpError } from '../lib/auth';
 import { accessibleMailboxes, inClause, loadBody, storeBody, type MailboxRow } from '../lib/db';
 import { buildMime } from '../lib/mime';
+import { HEALTH_KEY } from '../lib/monitor';
 import { findOrCreateThread, refreshThread } from '../lib/threads';
 import { htmlToText, now, parseJSON, preview, safeFilename, stripMsgId, uid } from '../lib/util';
 import { clientHost, mobileconfig, PORTS } from './autoconfig';
@@ -544,10 +545,15 @@ sync.post('/append', async (c) => {
 
 // ---------------- 客户端配置信息（设置页展示） ----------------
 
-sync.get('/client-config', (c) => {
+sync.get('/client-config', async (c) => {
   const user = currentUser(c);
   const host = clientHost(c.env);
-  return c.json({ enabled: !!host, host, ports: PORTS, username: user.email });
+  // 网关健康状态只给管理员看
+  const health =
+    host && user.role === 'admin'
+      ? parseJSON((await c.env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(HEALTH_KEY).first<{ value: string }>())?.value, null)
+      : null;
+  return c.json({ enabled: !!host, host, ports: PORTS, username: user.email, health });
 });
 
 sync.get('/mobileconfig', (c) => {
