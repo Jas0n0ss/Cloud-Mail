@@ -4,9 +4,11 @@
  *  - 写信上传后没有发出、也没有被草稿引用的附件（uploads/，超过 7 天）
  *  - 已删除用户留下的云盘文件和上传文件（drive/{userId}/、uploads/{userId}/）
  *  - 过期的限流计数
+ *  - 以前转存 R2 的大邮件补上搜索文本
  */
 import type { Env } from '../env';
 import { deleteThreadPermanently } from '../routes/threads';
+import { backfillSearchText } from './db';
 import { purgeRateLimits } from './ratelimit';
 import { now } from './util';
 
@@ -79,5 +81,6 @@ export async function dailyCleanup(env: Env): Promise<string> {
   const trash = await purgeTrash(env);
   const files = await purgeOrphanFiles(env);
   const limits = await purgeRateLimits(env);
-  return `trash=${trash} uploads=${files.uploads} orphanUsers=${files.orphanUsers} rateLimits=${limits}`;
+  const search = await backfillSearchText(env);
+  return `trash=${trash} uploads=${files.uploads} orphanUsers=${files.orphanUsers} rateLimits=${limits} searchBackfill=${search}`;
 }

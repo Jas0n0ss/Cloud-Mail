@@ -1,6 +1,6 @@
 import type { AuthUser, Env } from '../env';
 import { hashPassword } from './crypto';
-import { domainOf, now, uid } from './util';
+import { domainOf, htmlToText, now, uid } from './util';
 
 let bootstrapped = false;
 
@@ -126,7 +126,28 @@ export async function storeBody(
   if (size <= MAX_INLINE_BODY) return { body_text: text, body_html: html, body_r2_key: null };
   const key = `bodies/${messageId}.json`;
   await env.BUCKET.put(key, JSON.stringify({ text, html }), { httpMetadata: { contentType: 'application/json' } });
-  return { body_text: null, body_html: null, body_r2_key: key };
+  // D1 里留一段纯文本供搜索（正文仍以 R2 为准，loadBody 优先读 R2）
+  return { body_text: searchExcerpt(text, html), body_html: null, body_r2_key: key };
+}
+
+/** 存在 R2 的大正文在 D1 保留的搜索文本长度 */
+export const SEARCH_EXCERPT = 64 * 1024;
+
+export function searchExcerpt(text: string | null, html: string | null): string {
+  return (text || (html ? htmlToText(html) : '')).replace(/\s+/g, ' ').slice(0, SEARCH_EXCERPT);
+}
+
+/** 定时任务：给以前转存 R2、D1 里没有搜索文本的邮件补上 */
+export async function backfillSearchText(env: Env, limit = 200): Promise<number> {
+  const { results } = await env.DB.prepare('SELECT id, body_r2_key FROM messages WHERE body_r2_key IS NOT NULL AND body_text IS NULL LIMIT ?')
+    .bind(limit)
+    .all<{ id: string; body_r2_key: string }>();
+  for (const m of results) {
+    const obj = await env.BUCKET.get(m.body_r2_key);
+    const data = obj ? ((await obj.json()) as { text: string | null; html: string | null }) : { text: null, html: null };
+    await env.DB.prepare('UPDATE messages SET body_text = ? WHERE id = ?').bind(searchExcerpt(data.text, data.html), m.id).run();
+  }
+  return results.length;
 }
 
 export async function loadBody(env: Env, row: { body_text: string | null; body_html: string | null; body_r2_key: string | null }) {
