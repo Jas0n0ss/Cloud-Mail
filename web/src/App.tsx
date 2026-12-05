@@ -70,9 +70,12 @@ export default function App() {
       </div>
       {navOpen && <div className="fixed inset-0 z-30 bg-black/30 md:hidden" onClick={() => setNavOpen(false)} />}
       <main className="relative flex min-w-0 flex-1 flex-col">
-        <button className="icon-btn absolute left-2 top-2.5 z-20 md:hidden" onClick={() => setNavOpen(true)} aria-label="打开侧边栏">
-          <MenuIcon size={18} />
-        </button>
+        {/* 手机上打开邮件时左上角是「返回列表」，不再叠一个菜单按钮 */}
+        {!(section === 'mail' && extra) && (
+          <button className="icon-btn absolute left-2 top-2.5 z-20 md:hidden" onClick={() => setNavOpen(true)} aria-label="打开侧边栏">
+            <MenuIcon size={18} />
+          </button>
+        )}
         {page}
       </main>
       {compose && <Composer key={compose.draftId || 'new'} init={compose} />}

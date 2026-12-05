@@ -118,8 +118,8 @@ export default function FilePreview({ file, onClose }: { file: PreviewFile | nul
   }
 
   return (
-    <div className="anim-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4 dark:bg-black/60" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="elevated anim-pop flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl" role="dialog" aria-modal="true" aria-label={`预览 ${file.name}`}>
+    <div className="anim-fade fixed inset-0 z-[60] flex items-center justify-center bg-black/40 md:p-4 dark:bg-black/60" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="elevated anim-pop flex h-full w-full max-w-5xl flex-col overflow-hidden md:h-[88vh] md:rounded-2xl" role="dialog" aria-modal="true" aria-label={`预览 ${file.name}`}>
         <div className="glass hairline-b flex items-center gap-3 px-4 py-2.5">
           <div className="min-w-0 flex-1">
             <div className="t-headline truncate">{file.name}</div>
@@ -129,11 +129,11 @@ export default function FilePreview({ file, onClose }: { file: PreviewFile | nul
           </div>
           {file.attachmentId && (
             <button className="btn btn-ghost" onClick={saveToDrive}>
-              <HardDriveUpload size={14} /> 存到云盘
+              <HardDriveUpload size={14} /> <span className="hidden sm:inline">存到云盘</span>
             </button>
           )}
           <button className="btn btn-secondary" onClick={() => downloadFile(file.path, file.name).catch((e) => toast(e.message, 'error'))}>
-            <Download size={14} /> 下载
+            <Download size={14} /> <span className="hidden sm:inline">下载</span>
           </button>
           <button className="icon-btn" onClick={onClose} aria-label="关闭预览">
             <X size={17} />

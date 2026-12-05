@@ -92,6 +92,12 @@ body,
   height: 100%;
 }
 
+/* viewport-fit=cover 下避开刘海和底部横条（横屏、添加到主屏幕时） */
+#root {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -103,6 +109,18 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+}
+
+/* 手机：输入框字号不小于 16px，否则 iOS Safari 聚焦时会自动放大页面；分栏预览等桌面功能隐藏 */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+  .desktop-only {
+    display: none !important;
+  }
 }
 
 ::selection {

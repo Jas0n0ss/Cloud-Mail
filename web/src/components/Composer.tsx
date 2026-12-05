@@ -225,12 +225,13 @@ export default function Composer({ init }: { init: ComposeInit }) {
   });
 
   const frame =
-    size === 'max' ? 'inset-3 md:inset-8' : size === 'min' ? 'bottom-0 right-4 h-[46px]' : 'bottom-0 right-0 md:right-6 h-[82vh] md:h-[640px]';
+    // 手机上写信直接全屏，桌面保持右下角浮窗
+    size === 'max' ? 'inset-0 md:inset-8' : size === 'min' ? 'bottom-0 right-4 h-[46px]' : 'inset-0 md:inset-auto md:bottom-0 md:right-6 md:h-[640px]';
   const width = size === 'min' ? 340 : size === 'normal' ? (preview === 'split' && mode === 'markdown' ? 1000 : 680) : undefined;
 
   return (
     <div
-      className={`elevated anim-pop fixed z-50 flex flex-col overflow-hidden ${size === 'max' ? 'rounded-2xl' : 'rounded-t-2xl'} ${frame}`}
+      className={`elevated anim-pop fixed z-50 flex flex-col overflow-hidden ${size === 'max' ? 'md:rounded-2xl' : size === 'min' ? 'rounded-t-2xl' : 'md:rounded-t-2xl'} ${frame}`}
       style={width ? { width: `min(100vw, ${width}px)` } : undefined}
       role="dialog"
       aria-label="写邮件"
@@ -306,7 +307,7 @@ export default function Composer({ init }: { init: ComposeInit }) {
                   <button className={preview === 'off' ? 'on' : ''} onClick={() => setPreview('off')} title="仅编辑">
                     编辑
                   </button>
-                  <button className={preview === 'split' ? 'on' : ''} onClick={() => setPreview('split')} title="左右分栏实时预览">
+                  <button className={`desktop-only ${preview === 'split' ? 'on' : ''}`} onClick={() => setPreview('split')} title="左右分栏实时预览">
                     <Columns2 size={12} /> 分栏
                   </button>
                   <button className={preview === 'only' ? 'on' : ''} onClick={() => setPreview('only')} title="预览收件人看到的效果">

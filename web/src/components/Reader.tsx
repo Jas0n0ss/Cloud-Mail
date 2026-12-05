@@ -350,7 +350,7 @@ export default function Reader({ threadId, folder }: { threadId: string; folder:
             active={thread.is_starred}
             onClick={() => patch({ is_starred: !thread.is_starred }, thread.is_starred ? '已取消标记' : '已标记')}
           />
-          <ToolBtn icon={<RefreshCw size={17} />} label="同步" onClick={() => (load(), toast('已同步', 'success'))} />
+          <ToolBtn wide icon={<RefreshCw size={17} />} label="同步" onClick={() => (load(), toast('已同步', 'success'))} />
           {thread.has_inbound > 0 && lastInbound.direction === 'inbound' && !thread.is_trashed && (
             <Menu width={270} trigger={() => <ToolBtn icon={<ShieldBan size={17} />} label="阻止" onClick={() => {}} />}>
               {(close) => {
@@ -380,8 +380,8 @@ export default function Reader({ threadId, folder }: { threadId: string; folder:
             label="AI 摘要"
             onClick={() => !aiBusy && summarize()}
           />
-          <ToolBtn icon={<Languages size={17} />} label={translation ? '隐藏翻译' : '翻译'} active={!!translation} onClick={() => (translation ? setTranslation(null) : translate(lastInbound))} />
-          <ToolBtn icon={<BookOpen size={17} />} label="沉浸式阅读" onClick={() => setImmersive(lastInbound)} />
+          <ToolBtn wide icon={<Languages size={17} />} label={translation ? '隐藏翻译' : '翻译'} active={!!translation} onClick={() => (translation ? setTranslation(null) : translate(lastInbound))} />
+          <ToolBtn wide icon={<BookOpen size={17} />} label="沉浸式阅读" onClick={() => setImmersive(lastInbound)} />
           <div className="min-w-1 flex-1" />
           <Menu
             align="right"
@@ -394,6 +394,18 @@ export default function Reader({ threadId, folder }: { threadId: string; folder:
           >
             {(close) => (
               <>
+                <div className="@[480px]:hidden">
+                  <MenuItem icon={<Languages size={14} />} onClick={() => (close(), translation ? setTranslation(null) : translate(lastInbound))}>
+                    {translation ? '隐藏翻译' : '翻译'}
+                  </MenuItem>
+                  <MenuItem icon={<BookOpen size={14} />} onClick={() => (close(), setImmersive(lastInbound))}>
+                    沉浸式阅读
+                  </MenuItem>
+                  <MenuItem icon={<RefreshCw size={14} />} onClick={() => (close(), load(), toast('已同步', 'success'))}>
+                    同步
+                  </MenuItem>
+                  <MenuSep />
+                </div>
                 {dark && messages.some((m) => m.body_html) && (
                   <MenuItem
                     icon={<Contrast size={14} />}
@@ -626,6 +638,7 @@ function ToolBtn({
   danger,
   caret,
   minor,
+  wide,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -635,11 +648,13 @@ function ToolBtn({
   caret?: boolean;
   /** 次要按钮：工具栏更宽（≥1000px）时才显示文字 */
   minor?: boolean;
+  /** 手机等窄工具栏（<480px）时隐藏，改从「更多操作」进入 */
+  wide?: boolean;
 }) {
   return (
     <button
       type="button"
-      className={`inline-flex h-8 min-w-8 flex-none items-center justify-center gap-1 rounded-lg px-1.5 text-[13px] font-medium transition-colors hover:bg-hover @[770px]:px-[7px] ${
+      className={`${wide ? 'hidden @[480px]:inline-flex' : 'inline-flex'} h-8 min-w-8 flex-none items-center justify-center gap-1 rounded-lg px-1.5 text-[13px] font-medium transition-colors hover:bg-hover @[770px]:px-[7px] ${
         active ? 'bg-accent-soft text-accent' : danger ? 'text-danger' : 'text-fg'
       }`}
       title={label}
@@ -753,8 +768,9 @@ function MessageCard({
         <Avatar addr={m.from} size={36} />
         <div className="min-w-0 flex-1 cursor-default" onClick={onToggle}>
           <div className="flex items-baseline gap-2">
-            <span className="t-headline truncate">{displayName(m.from)}</span>
-            <span className="t-footnote truncate text-fg-3">&lt;{m.from.address}&gt;</span>
+            {/* 空间不够时先截断地址，名字保持可读 */}
+            <span className="t-headline max-w-[70%] flex-none truncate">{displayName(m.from)}</span>
+            <span className="t-footnote min-w-0 truncate text-fg-3">&lt;{m.from.address}&gt;</span>
             {m.direction === 'inbound' && <AuthBadge auth={m.auth} />}
           </div>
           {m.direction === 'inbound' && <SpoofWarning from={m.from} />}

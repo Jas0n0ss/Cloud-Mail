@@ -67,7 +67,7 @@ export function Modal({
   // 渲染到 body，避免被带动画 / transform 的父元素裁剪
   return createPortal(
     <div className="anim-fade fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 dark:bg-black/50" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="elevated anim-pop flex max-h-[90vh] w-full flex-col overflow-hidden rounded-2xl" style={{ maxWidth: width }} role="dialog" aria-modal="true">
+      <div className="elevated anim-pop flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-2xl" style={{ maxWidth: width }} role="dialog" aria-modal="true">
         {title !== undefined && (
           <div className="hairline-b flex items-center justify-between px-5 py-3.5">
             <div className="t-headline">{title}</div>
