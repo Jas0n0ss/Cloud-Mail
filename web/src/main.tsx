@@ -14,3 +14,8 @@ createRoot(document.getElementById('root')!).render(
     </ToastProvider>
   </StrictMode>,
 );
+
+// 注册 service worker（安装到主屏幕、显示新邮件通知）；开发环境不注册，避免缓存干扰热更新
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}

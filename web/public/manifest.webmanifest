@@ -1,0 +1,15 @@
+{
+  "name": "Cloud-Mail",
+  "short_name": "Cloud-Mail",
+  "description": "多域名邮件与文件工作台",
+  "lang": "zh-CN",
+  "start_url": "/#/mail/inbox",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f5f7",
+  "theme_color": "#007aff",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

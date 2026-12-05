@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { notifyEnabled, showNewMail } from './notify';
 import { api, getToken, onUnauthorized, setToken } from './api';
 import type { ComposeInit, Mailbox, User } from './types';
 
@@ -74,17 +75,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return onUnauthorized(() => setUser(null));
   }, [refreshMe]);
 
+  const mailboxFilterRef = useRef(mailboxFilter);
+  mailboxFilterRef.current = mailboxFilter;
+  const appNameRef = useRef(appName);
+  appNameRef.current = appName;
   useEffect(() => {
     if (!user) return;
     refreshCounts();
-    // 页面可见时每 15 秒取一次轻量的变化标记，有变化才刷新列表；切回页面时立即检查
+    // 页面可见时每 15 秒取一次轻量的变化标记，有变化才刷新列表；切回页面时立即检查。
+    // 开了新邮件通知时，页面在后台也每 60 秒检查一次，收件箱未读数变多就弹通知
     let last = '';
+    let lastUnread = -1;
+    let lastHidden = 0;
     const check = async () => {
-      if (document.hidden) return;
+      if (document.hidden) {
+        if (!notifyEnabled() || Date.now() - lastHidden < 55_000) return;
+        lastHidden = Date.now();
+      }
       const r = await api.get<{ state: string }>('/sync/state').catch(() => null);
       if (!r || r.state === last) return;
-      if (last) {
-        refreshCounts();
+      if (!last) {
+        lastUnread = (await api.get<Counts>(`/threads/counts?mailbox=${encodeURIComponent(mailboxFilterRef.current)}`).catch(() => null))?.inbox ?? -1;
+      } else {
+        const c = await api.get<Counts>(`/threads/counts?mailbox=${encodeURIComponent(mailboxFilterRef.current)}`).catch(() => null);
+        if (c) {
+          setCounts(c);
+          if (document.hidden && lastUnread >= 0 && c.inbox > lastUnread) showNewMail(c.inbox - lastUnread, appNameRef.current);
+          lastUnread = c.inbox;
+        }
         setDataVersion((v) => v + 1);
       }
       last = r.state;

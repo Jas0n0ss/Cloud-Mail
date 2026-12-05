@@ -29,6 +29,7 @@ import { Empty, Field, Modal, Segmented, Spinner, Switch, useAsync, useToast } f
 import { api, downloadFile } from '../lib/api';
 import { formatTime } from '../lib/format';
 import { navigate } from '../lib/router';
+import { disableNotify, enableNotify, notifyEnabled, notifySupported } from '../lib/notify';
 import { useApp } from '../lib/store';
 import { useTheme } from '../lib/theme';
 import { setWallpaper, uploadWallpaper, useWallpaper, WALLPAPERS } from '../lib/wallpaper';
@@ -379,6 +380,7 @@ function General() {
   const [defFrom, setDefFrom] = useState(user?.default_from || '');
   const [pw, setPw] = useState({ old: '', next: '', confirm: '' });
   const [darkAdapt, setDarkAdapt] = useState(() => localStorage.getItem('cm.darkAdapt') !== 'off');
+  const [notify, setNotify] = useState(notifyEnabled);
   const [composeMode, setComposeMode] = useState<'markdown' | 'plain'>(() => (localStorage.getItem('cm.composeMode') === 'plain' ? 'plain' : 'markdown'));
 
   async function saveProfile() {
@@ -440,6 +442,18 @@ function General() {
             ]}
           />
         </Row>
+        {notifySupported() && (
+          <Row label="新邮件通知" hint="页面在后台或已添加到主屏幕并打开时，收件箱有新邮件会弹出系统通知（iPhone 需先「添加到主屏幕」）">
+            <Switch
+              on={notify}
+              onChange={async (v) => {
+                if (!v) return disableNotify(), setNotify(false);
+                if (await enableNotify()) return setNotify(true), toast('已开启新邮件通知', 'success');
+                toast('浏览器未允许通知，请在浏览器的网站设置里允许', 'error');
+              }}
+            />
+          </Row>
+        )}
       </Group>
 
       <WallpaperPicker />
