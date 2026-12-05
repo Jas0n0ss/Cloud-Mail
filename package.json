@@ -17,7 +17,7 @@
     "admin:init:remote": "node scripts/init-admin.mjs --remote",
     "setup": "node scripts/setup.mjs",
     "deploy": "npm run build && wrangler deploy",
-    "test": "vitest run --dir worker/test"
+    "test": "vitest run worker/test gateway/test"
   },
   "dependencies": {
     "dompurify": "^3.5.1",

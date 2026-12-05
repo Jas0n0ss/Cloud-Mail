@@ -8,10 +8,9 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { authenticate } from '../api.js';
 import { bodystructure, envelope, istr, joinParts, listParts, MimeMessage } from './mime.js';
+import { FOLDERS, SPECIAL, tokenize, str, folderName, seqSet, uidSetString, imapDate, parseSearchDate, Bad, No } from './protocol.js';
 
 const CAPS = 'IMAP4rev1 LITERAL+ SASL-IR AUTH=PLAIN IDLE UIDPLUS MOVE NAMESPACE ID ENABLE UNSELECT SPECIAL-USE CHILDREN';
-const FOLDERS = ['INBOX', 'Sent', 'Drafts', 'Archive', 'Junk', 'Trash'];
-const SPECIAL = { Sent: '\\Sent', Drafts: '\\Drafts', Archive: '\\Archive', Junk: '\\Junk', Trash: '\\Trash' };
 const IDLE_POLL_MS = Number(process.env.IMAP_IDLE_POLL_MS || 5_000);
 const AUTOLOGOUT_MS = 30 * 60_000;
 const MAX_LITERAL = 50 * 1024 * 1024;
@@ -114,121 +113,6 @@ function prefetch(session, msgs) {
 }
 
 // ---------------- 命令解析 ----------------
-
-/** 把文本与 literal 片段解析成 token 树：字符串 / Buffer / 数组 / null(NIL) */
-function tokenize(chunks) {
-  const toks = [];
-  const stack = [toks];
-  const push = (t) => stack[stack.length - 1].push(t);
-  for (const ch of chunks) {
-    if (Buffer.isBuffer(ch)) {
-      push({ lit: ch });
-      continue;
-    }
-    const s = ch;
-    let i = 0;
-    while (i < s.length) {
-      const c = s[i];
-      if (c === ' ') {
-        i++;
-        continue;
-      }
-      if (c === '(') {
-        const arr = [];
-        push(arr);
-        stack.push(arr);
-        i++;
-        continue;
-      }
-      if (c === ')') {
-        if (stack.length > 1) stack.pop();
-        i++;
-        continue;
-      }
-      if (c === '"') {
-        let out = '';
-        i++;
-        while (i < s.length && s[i] !== '"') {
-          if (s[i] === '\\' && i + 1 < s.length) i++;
-          out += s[i++];
-        }
-        i++;
-        push({ q: out });
-        continue;
-      }
-      // atom：允许中间出现 [...]（BODY[HEADER.FIELDS (A B)]<0.10>）
-      let out = '';
-      while (i < s.length && s[i] !== ' ' && s[i] !== ')' && s[i] !== '(') {
-        if (s[i] === '[') {
-          const end = s.indexOf(']', i);
-          const stop = end < 0 ? s.length : end + 1;
-          out += s.slice(i, stop);
-          i = stop;
-          continue;
-        }
-        out += s[i++];
-      }
-      push(out.toUpperCase() === 'NIL' ? null : out);
-    }
-  }
-  return toks;
-}
-
-/** token → 字符串（atom / 引号字符串 / literal） */
-function str(t) {
-  if (t === null || t === undefined) return '';
-  if (typeof t === 'string') return t;
-  if (t.q !== undefined) return t.q;
-  if (t.lit) return t.lit.toString('utf8');
-  return '';
-}
-
-/** 解码 IMAP modified UTF-7 文件夹名（只需要识别我们自己的英文名，原样返回） */
-function folderName(t) {
-  const s = str(t).replace(/^\/+|\/+$/g, '');
-  const f = FOLDERS.find((x) => x.toLowerCase() === s.toLowerCase());
-  return f || null;
-}
-
-/** 序列集合 → 判断函数 */
-function seqSet(spec, max) {
-  const ranges = String(spec)
-    .split(',')
-    .map((p) => {
-      const [a, b] = p.split(':');
-      const n = (x) => (x === '*' ? max : Number(x));
-      const lo = n(a);
-      const hi = b === undefined ? lo : n(b);
-      return [Math.min(lo, hi), Math.max(lo, hi)];
-    });
-  return (x) => ranges.some(([lo, hi]) => x >= lo && x <= hi);
-}
-
-function uidSetString(uids) {
-  return uids.join(',');
-}
-
-function imapDate(ms) {
-  const d = new Date(ms || Date.now());
-  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()];
-  const p = (n) => String(n).padStart(2, '0');
-  return `${p(d.getUTCDate())}-${mon}-${d.getUTCFullYear()} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} +0000`;
-}
-
-function parseSearchDate(s) {
-  const t = Date.parse(String(s).replace(/-/g, ' '));
-  if (Number.isNaN(t)) return null;
-  const d = new Date(t);
-  return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-}
-
-class Bad extends Error {}
-class No extends Error {
-  constructor(msg, code) {
-    super(msg);
-    this.code = code;
-  }
-}
 
 // ---------------- 会话 ----------------
 
