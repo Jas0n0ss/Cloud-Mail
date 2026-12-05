@@ -230,6 +230,10 @@ function ThreadList({ folder, selectedId }: { folder: Folder; selectedId: string
         </div>
       )}
 
+      {folder === 'trash' && total > 0 && (
+        <div className="hairline-b t-footnote px-4 py-2 text-fg-2">垃圾箱中的会话 30 天后自动彻底删除。</div>
+      )}
+
       <div className="scroll min-h-0 flex-1">
         {loading && page === 1 && !threads.length ? (
           <div className="flex justify-center p-10">

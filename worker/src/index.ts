@@ -78,14 +78,20 @@ app.onError((err, c) => {
 app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
 
 import { purgeOldSpam } from './lib/security';
+import { dailyCleanup } from './lib/cleanup';
 
 export default {
   fetch: app.fetch,
   async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext) {
     await handleEmail(message, env, ctx);
   },
-  // 每天一次：把超过保留天数的垃圾邮件移到垃圾箱
+  // 每天一次：过期垃圾邮件移到垃圾箱，再清理垃圾箱和无用文件
   async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(purgeOldSpam(env).then((n) => console.log(`purged ${n} spam threads`)));
+    ctx.waitUntil(
+      (async () => {
+        console.log(`purged ${await purgeOldSpam(env)} spam threads`);
+        console.log(`cleanup ${await dailyCleanup(env)}`);
+      })().catch((e) => console.error('scheduled failed', e)),
+    );
   },
 } satisfies ExportedHandler<Env>;
