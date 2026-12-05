@@ -40,6 +40,20 @@ function formatThread(t: Record<string, unknown>) {
   };
 }
 
+/** 用过的标签和对应会话数（侧边栏） */
+threads.get('/labels', async (c) => {
+  const user = currentUser(c);
+  const boxes = await accessibleMailboxes(c.env, user);
+  if (!boxes.length) return c.json({ labels: [] });
+  const { results } = await c.env.DB.prepare(
+    `SELECT j.value AS name, count(*) AS n FROM threads t, json_each(t.labels) j
+     WHERE t.mailbox_id IN (${inClause(boxes.length)}) AND t.is_trashed = 0 GROUP BY j.value ORDER BY j.value LIMIT 100`,
+  )
+    .bind(...boxes.map((b) => b.id))
+    .all<{ name: string; n: number }>();
+  return c.json({ labels: results });
+});
+
 threads.get('/', async (c) => {
   const user = currentUser(c);
   const folder = c.req.query('folder') || 'inbox';
@@ -263,7 +277,8 @@ threads.patch('/:id', async (c) => {
   if (body.ai_is_spam !== undefined) await applyAction(c.env, [id], body.ai_is_spam ? 'spam' : 'notspam');
   if (body.read !== undefined) await applyAction(c.env, [id], body.read ? 'read' : 'unread');
   if (Array.isArray(body.labels)) {
-    const labels = [...new Set(body.labels.map((l) => String(l).trim()).filter(Boolean))].slice(0, 20);
+    // 标签名会放进网址，去掉 / 和 %
+    const labels = [...new Set(body.labels.map((l) => String(l).replace(/[/%]/g, '').trim().slice(0, 40)).filter(Boolean))].slice(0, 20);
     await c.env.DB.prepare('UPDATE threads SET labels = ? WHERE id = ?').bind(JSON.stringify(labels), id).run();
   }
   const senders = body.block_sender || body.trust_sender ? await senderRules(c.env, user, [id], body.block_sender ? 'block' : 'safe') : [];

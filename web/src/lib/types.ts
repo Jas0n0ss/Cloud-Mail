@@ -117,4 +117,5 @@ export interface ComposeInit {
   threadId?: string | null;
 }
 
-export type Folder = 'inbox' | 'sent' | 'starred' | 'drafts' | 'archive' | 'spam' | 'trash';
+/** label:<名称> 表示按标签查看 */
+export type Folder = 'inbox' | 'sent' | 'starred' | 'drafts' | 'archive' | 'spam' | 'trash' | `label:${string}`;

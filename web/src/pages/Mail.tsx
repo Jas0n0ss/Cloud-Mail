@@ -29,7 +29,7 @@ import { navigate } from '../lib/router';
 import { useApp } from '../lib/store';
 import type { DraftSummary, Folder, Thread } from '../lib/types';
 
-const TITLES: Record<Folder, string> = {
+const TITLES: Record<string, string> = {
   inbox: '收件箱',
   sent: '已发送',
   starred: '星标邮件',
@@ -88,7 +88,9 @@ function ThreadList({ folder, selectedId }: { folder: Folder; selectedId: string
   useEffect(() => {
     let alive = true;
     setLoading(true);
-    const params = new URLSearchParams({ folder, mailbox: mailboxFilter, page: String(page), pageSize: '50' });
+    const label = folder.startsWith('label:') ? folder.slice(6) : '';
+    const params = new URLSearchParams({ folder: label ? 'all' : folder, mailbox: mailboxFilter, page: String(page), pageSize: '50' });
+    if (label) params.set('label', label);
     if (query) params.set('q', query);
     if (unreadOnly) params.set('unread', '1');
     api
@@ -144,7 +146,7 @@ function ThreadList({ folder, selectedId }: { folder: Folder; selectedId: string
       <header className="glass hairline-b sticky top-0 z-10 px-4 pb-2.5 pt-3 pl-12 md:pl-4">
         <div className="mb-2.5 flex items-center justify-between">
           <div>
-            <h2 className="t-title">{TITLES[folder]}</h2>
+            <h2 className="t-title truncate">{TITLES[folder] ?? `标签：${folder.slice(6)}`}</h2>
             <div className="t-caption text-fg-3">{total} 个会话</div>
           </div>
           <div className="flex items-center gap-0.5">

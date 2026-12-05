@@ -47,7 +47,7 @@ export default function App() {
   else if (section === 'drive') page = <Drive />;
   else if (section === 'settings') page = <Settings tab={sub || 'general'} />;
   else {
-    const folder = (FOLDERS.includes(sub as Folder) ? sub : 'inbox') as Folder;
+    const folder = (FOLDERS.includes(sub as Folder) || sub?.startsWith('label:') ? sub : 'inbox') as Folder;
     page = <MailPage folder={folder} threadId={extra || null} />;
   }
 

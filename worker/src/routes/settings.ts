@@ -11,6 +11,7 @@ import { domainOf, isEmail, now, parseJSON, uid } from '../lib/util';
 import { deleteThreadPermanently } from './threads';
 import { retryFailedEmail } from '../lib/inbound';
 import { getRegistration, saveRegistration } from '../lib/registration';
+import { autoReplyKey, type AutoReply, type RuleAction, type RuleCond } from '../lib/rules';
 import { addRule, getJunkSettings, listRules, saveJunkSettings, type JunkSettings } from '../lib/security';
 
 const settings = new Hono<AppEnv>();
@@ -517,6 +518,78 @@ settings.patch('/junk', async (c) => {
   const user = currentUser(c);
   const b = await c.req.json<Partial<JunkSettings>>();
   return c.json({ settings: await saveJunkSettings(c.env, user.id, b) });
+});
+
+// ================= 收件规则 =================
+
+const str = (v: unknown, max = 200) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+function cleanRule(b: { name?: unknown; cond?: RuleCond; action?: RuleAction }) {
+  const cond: RuleCond = { from: str(b.cond?.from), to: str(b.cond?.to), subject: str(b.cond?.subject), body: str(b.cond?.body) };
+  if (!Object.values(cond).some(Boolean)) throw new HttpError(400, '至少填写一个条件');
+  const a = b.action || {};
+  const action: RuleAction = { label: str(a.label, 40).replace(/[/%]/g, ''), archive: !!a.archive, trash: !!a.trash, read: !!a.read, star: !!a.star, stop: !!a.stop };
+  if (!action.label && !action.archive && !action.trash && !action.read && !action.star) throw new HttpError(400, '至少选择一个动作');
+  return { name: str(b.name, 60) || '未命名规则', cond, action };
+}
+
+settings.get('/rules', async (c) => {
+  const user = currentUser(c);
+  const { results } = await c.env.DB.prepare('SELECT * FROM mail_rules WHERE user_id = ? ORDER BY sort, created_at').bind(user.id).all<Record<string, unknown>>();
+  return c.json({ rules: results.map((r) => ({ ...r, cond: parseJSON(r.cond as string, {}), action: parseJSON(r.action as string, {}), enabled: !!r.enabled })) });
+});
+
+settings.post('/rules', async (c) => {
+  const user = currentUser(c);
+  const r = cleanRule(await c.req.json());
+  const n = await c.env.DB.prepare('SELECT count(*) n, COALESCE(max(sort), 0) m FROM mail_rules WHERE user_id = ?').bind(user.id).first<{ n: number; m: number }>();
+  if ((n?.n || 0) >= 100) throw new HttpError(400, '规则最多 100 条');
+  const id = uid('rule');
+  await c.env.DB.prepare('INSERT INTO mail_rules (id, user_id, name, cond, action, enabled, sort, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)')
+    .bind(id, user.id, r.name, JSON.stringify(r.cond), JSON.stringify(r.action), (n?.m || 0) + 1, now())
+    .run();
+  return c.json({ ok: true, id });
+});
+
+settings.patch('/rules/:id', async (c) => {
+  const user = currentUser(c);
+  const b = await c.req.json<{ name?: string; cond?: RuleCond; action?: RuleAction; enabled?: boolean }>();
+  if (b.cond || b.action) {
+    const r = cleanRule(b);
+    await c.env.DB.prepare('UPDATE mail_rules SET name = ?, cond = ?, action = ? WHERE id = ? AND user_id = ?')
+      .bind(r.name, JSON.stringify(r.cond), JSON.stringify(r.action), c.req.param('id'), user.id)
+      .run();
+  }
+  if (typeof b.enabled === 'boolean') await c.env.DB.prepare('UPDATE mail_rules SET enabled = ? WHERE id = ? AND user_id = ?').bind(b.enabled ? 1 : 0, c.req.param('id'), user.id).run();
+  return c.json({ ok: true });
+});
+
+settings.delete('/rules/:id', async (c) => {
+  const user = currentUser(c);
+  await c.env.DB.prepare('DELETE FROM mail_rules WHERE id = ? AND user_id = ?').bind(c.req.param('id'), user.id).run();
+  return c.json({ ok: true });
+});
+
+// ================= 自动回复 =================
+
+settings.get('/auto-reply', async (c) => {
+  const user = currentUser(c);
+  const row = await c.env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(autoReplyKey(user.id)).first<{ value: string }>();
+  return c.json({ autoReply: parseJSON<AutoReply>(row?.value, { enabled: false, subject: '', body: '', start: null, end: null, contactsOnly: false }) });
+});
+
+settings.patch('/auto-reply', async (c) => {
+  const user = currentUser(c);
+  const b = await c.req.json<Partial<AutoReply>>();
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const ar: AutoReply = { enabled: !!b.enabled, subject: str(b.subject), body: str(b.body, 5000), start: num(b.start), end: num(b.end), contactsOnly: !!b.contactsOnly };
+  if (ar.enabled && !ar.body) throw new HttpError(400, '请填写回复内容');
+  await c.env.DB.prepare(
+    'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+  )
+    .bind(autoReplyKey(user.id), JSON.stringify(ar), now())
+    .run();
+  return c.json({ ok: true, autoReply: ar });
 });
 
 settings.post('/sender-rules', async (c) => {

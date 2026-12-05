@@ -17,8 +17,10 @@ import {
   Sun,
   Trash2,
   UserRoundCog,
+  Tag,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { api } from '../lib/api';
 import { navigate } from '../lib/router';
 import { useApp } from '../lib/store';
 import { useTheme } from '../lib/theme';
@@ -44,11 +46,15 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export default function Sidebar({ route }: { route: string[] }) {
-  const { user, appName, counts, logout, openComposer } = useApp();
+  const { user, appName, counts, logout, openComposer, dataVersion } = useApp();
   const { pref, setPref } = useTheme();
   const [section, sub] = route;
   const folder = section === 'mail' || !section ? sub || 'inbox' : '';
   const go = (f: string) => navigate(`mail/${f}`);
+  const [labels, setLabels] = useState<{ name: string; n: number }[]>([]);
+  useEffect(() => {
+    api.get<{ labels: { name: string; n: number }[] }>('/threads/labels').then((r) => setLabels(r.labels)).catch(() => {});
+  }, [dataVersion]);
 
   return (
     <aside className="glass hairline-r flex h-full w-[248px] flex-col pt-3">
@@ -101,6 +107,14 @@ export default function Sidebar({ route }: { route: string[] }) {
           <NavItem icon={<OctagonAlert size={15} />} label="垃圾邮件" active={folder === 'spam'} count={counts.spam} onClick={() => go('spam')} />
           <NavItem icon={<Trash2 size={15} />} label="垃圾箱" active={folder === 'trash'} onClick={() => go('trash')} />
         </Section>
+
+        {labels.length > 0 && (
+          <Section title="标签">
+            {labels.map((l) => (
+              <NavItem key={l.name} icon={<Tag size={15} />} label={l.name} count={l.n} active={folder === `label:${l.name}`} onClick={() => go(`label:${l.name}`)} />
+            ))}
+          </Section>
+        )}
 
         <Section title="工作台">
           <NavItem icon={<Contact size={15} />} label="通讯录" active={section === 'contacts'} onClick={() => navigate('contacts')} />

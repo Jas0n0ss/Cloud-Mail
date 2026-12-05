@@ -467,9 +467,9 @@ export default function Reader({ threadId, folder }: { threadId: string; folder:
             {thread.ai_category && thread.ai_category !== 'other' && <span className="badge">{CATEGORY[thread.ai_category] || thread.ai_category}</span>}
             {thread.ai_is_spam && <span className="badge !bg-amber/15 !text-amber">垃圾邮件</span>}
             {thread.labels.map((l) => (
-              <span key={l} className="chip">
+              <button key={l} className="chip hover:text-accent" title={`查看标签「${l}」的邮件`} onClick={() => navigate(`mail/label:${l}`)}>
                 {l}
-              </span>
+              </button>
             ))}
           </div>
 

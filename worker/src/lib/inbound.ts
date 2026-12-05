@@ -10,6 +10,7 @@ import type { Address, Env } from '../env';
 import { autoClassifyThread } from './ai-tasks';
 import { ensureBootstrap, storeBody, type MailboxRow } from './db';
 import { evaluateInbound, parseAuthResults } from './security';
+import { applyRules, maybeAutoReply } from './rules';
 import { findOrCreateThread, refreshThread, touchContacts } from './threads';
 import {
   domainOf,
@@ -200,9 +201,16 @@ async function processEmail(message: ForwardableEmailMessage, env: Env, ctx: Exe
     env.DB.prepare('UPDATE threads SET is_archived = 0 WHERE id = ?').bind(threadId),
   ];
   await env.DB.batch(stmts);
+  const incoming = { from, to, cc, subject, text };
+  // 规则出错不能让整封信入库失败（失败会进 failed/ 被重投）
+  if (!verdict.spam && mailbox.user_id) await applyRules(env, mailbox.user_id, threadId, id, incoming).catch((e) => console.error('rules failed', e));
   await refreshThread(env, threadId);
   if (verdict.spam) {
     await env.DB.prepare('UPDATE threads SET ai_is_spam = 1, spam_reason = ?, spam_at = ? WHERE id = ?').bind(verdict.reason, ts, threadId).run();
+  } else if (mailbox.user_id) {
+    ctx.waitUntil(
+      maybeAutoReply(env, mailbox.user_id, mailbox, { ...incoming, messageId: messageIdHeader, references, headers }).catch((e) => console.error('auto reply failed', e)),
+    );
   }
   // 垃圾邮件发件人不自动加入通讯录
   if (!verdict.spam) await touchContacts(env, mailbox.user_id, [from], [mailbox.address]);
