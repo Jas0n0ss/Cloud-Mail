@@ -32,6 +32,9 @@ interface UserRow {
   token_version: number;
 }
 
+/** 邮件客户端密码（scope = mail）能访问的接口：网关收信同步、发信、读取账号信息 */
+const MAIL_SCOPE = /^\/api\/(sync(\/|$)|send$|auth\/me$)/;
+
 /** 支持三种凭据：Authorization: Bearer <JWT> / Authorization: Bearer cm_xxx / X-API-Key: cm_xxx */
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   const header = c.req.header('Authorization') || '';
@@ -45,6 +48,7 @@ export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
     user = await authByJwt(c.env, bearer);
   }
   if (!user) return c.json({ error: '未登录或凭据无效' }, 401);
+  if (user.scope === 'mail' && !MAIL_SCOPE.test(c.req.path)) return c.json({ error: '邮件客户端密码只能用于收发邮件' }, 403);
   c.set('user', user);
   await next();
 };
@@ -85,18 +89,18 @@ async function authByApiKey(env: Env, key: string): Promise<AuthUser | null> {
 
 async function lookupApiKey(env: Env, hash: string): Promise<AuthUser | null> {
   const row = await env.DB.prepare(
-    `SELECT k.id AS key_id, k.expires_at, k.revoked_at, k.last_used_at, u.id, u.email, u.name, u.role, u.default_from, u.is_active, u.token_version
+    `SELECT k.id AS key_id, k.scope, k.expires_at, k.revoked_at, k.last_used_at, u.id, u.email, u.name, u.role, u.default_from, u.is_active, u.token_version
      FROM api_keys k JOIN users u ON u.id = k.user_id WHERE k.key_hash = ?`,
   )
     .bind(hash)
-    .first<UserRow & { key_id: string; expires_at: number | null; revoked_at: number | null; last_used_at: number | null }>();
+    .first<UserRow & { key_id: string; scope: 'full' | 'mail'; expires_at: number | null; revoked_at: number | null; last_used_at: number | null }>();
   if (!row || row.revoked_at || !row.is_active) return null;
   if (row.expires_at && row.expires_at < now()) return null;
   // 邮件客户端每次操作都会带 Key 请求，最近使用时间每 5 分钟最多写一次，省掉一次数据库写入
   if (!row.last_used_at || now() - row.last_used_at > 5 * 60_000) {
     await env.DB.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?').bind(now(), row.key_id).run();
   }
-  return { id: row.id, email: row.email, name: row.name, role: row.role, default_from: row.default_from, via: 'api_key' };
+  return { id: row.id, email: row.email, name: row.name, role: row.role, default_from: row.default_from, via: 'api_key', scope: row.scope === 'mail' ? 'mail' : 'full' };
 }
 
 export function currentUser(c: Context<AppEnv>): AuthUser {

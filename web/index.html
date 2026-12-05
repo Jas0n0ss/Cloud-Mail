@@ -8,14 +8,7 @@
     <meta name="theme-color" content="#0b0c0e" media="(prefers-color-scheme: dark)" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Cloud-Mail</title>
-    <script>
-      // 首帧前应用外观，避免闪烁
-      (function () {
-        var p = localStorage.getItem('cm.theme') || 'system';
-        var dark = p === 'dark' || (p === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
-        if (dark) document.documentElement.classList.add('dark');
-      })();
-    </script>
+    <script src="/theme-init.js"></script>
   </head>
   <body>
     <div id="root"></div>

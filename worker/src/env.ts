@@ -35,6 +35,8 @@ export interface AuthUser {
   role: 'admin' | 'member';
   default_from: string | null;
   via: 'jwt' | 'api_key';
+  /** API Key 的权限范围：mail = 邮件客户端密码，只能收信和发信 */
+  scope?: 'full' | 'mail';
 }
 
 export type AppEnv = {

@@ -9,6 +9,7 @@ import { encryptSecret, generateApiKey, hashPassword, maskKey, sha256Hex } from 
 import { accessibleMailboxes, createUserWithMailbox, sendableAddresses } from '../lib/db';
 import { domainOf, isEmail, now, parseJSON, uid } from '../lib/util';
 import { deleteThreadPermanently } from './threads';
+import { retryFailedEmail } from '../lib/inbound';
 import { getRegistration, saveRegistration } from '../lib/registration';
 import { addRule, getJunkSettings, listRules, saveJunkSettings, type JunkSettings } from '../lib/security';
 
@@ -148,6 +149,40 @@ settings.delete('/mailboxes/:id', requireAdmin, async (c) => {
   for (const t of results) await deleteThreadPermanently(c.env, t.id);
   await c.env.DB.prepare('DELETE FROM mailboxes WHERE id = ?').bind(id).run();
   return c.json({ ok: true, deletedThreads: results.length });
+});
+
+// ================= 收信失败的邮件（管理员） =================
+
+settings.get('/failed-mail', requireAdmin, async (c) => {
+  const list = await c.env.BUCKET.list({ prefix: 'failed/', limit: 100, include: ['customMetadata'] });
+  return c.json({
+    items: list.objects.map((o) => ({ key: o.key, size: o.size, uploaded: o.uploaded, to: o.customMetadata?.to || '', from: o.customMetadata?.from || '', error: (o.customMetadata?.error || '').split('\n')[0] })),
+  });
+});
+
+settings.post('/failed-mail/retry', requireAdmin, async (c) => {
+  const { key } = await c.req.json<{ key: string }>();
+  try {
+    await retryFailedEmail(c.env, String(key || ''));
+  } catch (e) {
+    throw new HttpError(400, `重新导入失败：${(e as Error).message}`);
+  }
+  return c.json({ ok: true });
+});
+
+settings.get('/failed-mail/raw', requireAdmin, async (c) => {
+  const key = c.req.query('key') || '';
+  if (!key.startsWith('failed/')) throw new HttpError(400, '无效的记录');
+  const obj = await c.env.BUCKET.get(key);
+  if (!obj) throw new HttpError(404, '记录不存在');
+  return new Response(obj.body, { headers: { 'Content-Type': 'message/rfc822', 'Content-Disposition': 'attachment; filename="failed.eml"' } });
+});
+
+settings.delete('/failed-mail', requireAdmin, async (c) => {
+  const key = c.req.query('key') || '';
+  if (!key.startsWith('failed/')) throw new HttpError(400, '无效的记录');
+  await c.env.BUCKET.delete(key);
+  return c.json({ ok: true });
 });
 
 // ================= 用户（管理员） =================
@@ -593,7 +628,7 @@ settings.get('/wallpaper/image', async (c) => {
 settings.get('/api-keys', async (c) => {
   const user = currentUser(c);
   const { results } = await c.env.DB.prepare(
-    'SELECT id, name, key_prefix, last_used_at, expires_at, revoked_at, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC',
+    'SELECT id, name, key_prefix, scope, last_used_at, expires_at, revoked_at, created_at FROM api_keys WHERE user_id = ? ORDER BY created_at DESC',
   )
     .bind(user.id)
     .all();
@@ -603,11 +638,11 @@ settings.get('/api-keys', async (c) => {
 settings.post('/api-keys', async (c) => {
   const user = currentUser(c);
   if (user.via === 'api_key') throw new HttpError(403, '不能使用 API Key 创建新的 API Key');
-  const { name, expiresInDays } = await c.req.json<{ name: string; expiresInDays?: number }>();
+  const { name, expiresInDays, scope } = await c.req.json<{ name: string; expiresInDays?: number; scope?: 'full' | 'mail' }>();
   const key = generateApiKey();
   const id = uid('key');
-  await c.env.DB.prepare('INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .bind(id, user.id, (name || 'API Key').trim(), `${key.slice(0, 10)}…`, await sha256Hex(key), expiresInDays ? now() + expiresInDays * 86400_000 : null, now())
+  await c.env.DB.prepare('INSERT INTO api_keys (id, user_id, name, key_prefix, key_hash, expires_at, created_at, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .bind(id, user.id, (name || 'API Key').trim(), `${key.slice(0, 10)}…`, await sha256Hex(key), expiresInDays ? now() + expiresInDays * 86400_000 : null, now(), scope === 'mail' ? 'mail' : 'full')
     .run();
   return c.json({ ok: true, id, key, message: '请立即复制保存，此 Key 只显示一次' });
 });

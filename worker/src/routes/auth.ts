@@ -4,29 +4,34 @@ import { currentUser, HttpError, jwtSecret, requireAuth } from '../lib/auth';
 import { hashPassword, signJWT, verifyPassword } from '../lib/crypto';
 import { createUserWithMailbox, sendableAddresses } from '../lib/db';
 import { getRegistration, registrableDomains, RESERVED_LOCAL_PARTS } from '../lib/registration';
+import { bump, clearLimit, isLimited } from '../lib/ratelimit';
 import { now } from '../lib/util';
 
 const auth = new Hono<AppEnv>();
 
-// 简易登录限流（单实例内存）：同一 IP + 邮箱 10 分钟内最多 10 次失败
-const failures = new Map<string, { n: number; until: number }>();
+const LOGIN_WINDOW = 10 * 60 * 1000;
+// 账号不存在时也算一次密码哈希，响应时间一致，没法靠快慢判断邮箱是否存在
+let dummyHash: Promise<string> | null = null;
 
 auth.post('/login', async (c) => {
   const { email, password } = await c.req.json<{ email?: string; password?: string }>().catch(() => ({}) as { email?: string; password?: string });
   if (!email || !password) throw new HttpError(400, '请输入邮箱和密码');
-  const key = `${c.req.header('CF-Connecting-IP') || 'local'}:${email.toLowerCase()}`;
-  const f = failures.get(key);
-  if (f && f.n >= 10 && f.until > now()) throw new HttpError(429, '登录失败次数过多，请 10 分钟后再试');
+  const ip = c.req.header('CF-Connecting-IP') || 'local';
+  // 同一 IP + 邮箱 10 分钟最多失败 10 次；同一 IP 不分邮箱最多 30 次（防止换着邮箱试）
+  const userKey = `login:${ip}:${email.trim().toLowerCase()}`;
+  const ipKey = `login-ip:${ip}`;
+  if ((await isLimited(c.env, userKey, 10)) || (await isLimited(c.env, ipKey, 30))) throw new HttpError(429, '登录失败次数过多，请 10 分钟后再试');
 
   const user = await c.env.DB.prepare('SELECT * FROM users WHERE email = ?')
     .bind(email.trim().toLowerCase())
     .first<{ id: string; email: string; name: string; role: string; password_hash: string; is_active: number; token_version: number }>();
-  const ok = user && user.is_active ? await verifyPassword(password, user.password_hash) : false;
+  const hash = user?.password_hash || (await (dummyHash ??= hashPassword(crypto.randomUUID())));
+  const ok = (await verifyPassword(password, hash)) && !!user?.is_active;
   if (!user || !ok) {
-    failures.set(key, { n: (f && f.until > now() ? f.n : 0) + 1, until: now() + 10 * 60 * 1000 });
+    await Promise.all([bump(c.env, userKey, LOGIN_WINDOW), bump(c.env, ipKey, LOGIN_WINDOW)]);
     throw new HttpError(401, '邮箱或密码错误');
   }
-  failures.delete(key);
+  await clearLimit(c.env, userKey);
   await c.env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').bind(now(), user.id).run();
   const hours = parseFloat(c.env.JWT_EXPIRES_HOURS || '168') || 168;
   const token = await signJWT({ sub: user.id, email: user.email, role: user.role, tv: user.token_version }, jwtSecret(c.env), hours);
@@ -39,16 +44,15 @@ auth.get('/config', async (c) => {
   return c.json({ name: c.env.APP_NAME || 'Cloud-Mail', registration: domains.length > 0, domains });
 });
 
-// 注册限流（单实例内存）：同一 IP 每小时最多 5 次
-const signups = new Map<string, { n: number; until: number }>();
+
 
 auth.post('/register', async (c) => {
   const domains = await registrableDomains(c.env);
   if (!domains.length) throw new HttpError(403, '公开注册已关闭，请联系管理员创建账号');
 
   const ip = c.req.header('CF-Connecting-IP') || 'local';
-  const s = signups.get(ip);
-  if (s && s.until > now() && s.n >= 5) throw new HttpError(429, '注册过于频繁，请稍后再试');
+  // 同一 IP 每小时最多注册 5 次
+  if (await isLimited(c.env, `signup:${ip}`, 5)) throw new HttpError(429, '注册过于频繁，请稍后再试');
 
   const b = await c.req.json<{ email?: string; password?: string; name?: string }>().catch(() => ({}) as { email?: string; password?: string; name?: string });
   const email = (b.email || '').trim().toLowerCase();
@@ -62,7 +66,7 @@ auth.post('/register', async (c) => {
   const taken = await c.env.DB.prepare('SELECT 1 FROM users WHERE email = ?1 UNION SELECT 1 FROM mailboxes WHERE address = ?1').bind(email).first();
   if (taken) throw new HttpError(409, '这个地址已被占用');
 
-  signups.set(ip, { n: (s && s.until > now() ? s.n : 0) + 1, until: now() + 60 * 60 * 1000 });
+  await bump(c.env, `signup:${ip}`, 60 * 60 * 1000);
   const name = (b.name || '').trim().slice(0, 60) || local;
   const id = await createUserWithMailbox(c.env, { email, password: b.password, name, role: 'member', createMailbox: true });
   const hours = parseFloat(c.env.JWT_EXPIRES_HOURS || '168') || 168;

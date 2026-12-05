@@ -362,12 +362,21 @@ select.input {
 /* 分段控件 */
 .segmented {
   display: inline-flex;
+  max-width: 100%;
+  /* 选项多、屏幕窄时横向滑动，而不是把文字挤成两行 */
+  overflow-x: auto;
+  scrollbar-width: none;
   padding: 2px;
   border-radius: 9px;
   background: var(--surface-2);
   border: 1px solid var(--line);
 }
+.segmented::-webkit-scrollbar {
+  display: none;
+}
 .segmented button {
+  flex: none;
+  white-space: nowrap;
   height: 26px;
   padding: 0 11px;
   border-radius: 7px;
@@ -419,6 +428,12 @@ select.input {
 }
 
 /* 滚动条 */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
 .scroll {
   overflow: auto;
   scrollbar-width: thin;

@@ -68,8 +68,10 @@ app.all('/api/*', (c) => c.json({ error: '接口不存在' }, 404));
 
 app.onError((err, c) => {
   if (err instanceof HttpError) return c.json({ error: err.message }, err.status as 400);
-  console.error(err);
-  return c.json({ error: '服务器内部错误', detail: err.message }, 500);
+  // 详细错误只写日志，不返回给前端，避免泄露 SQL、路径等内部信息
+  const ref = crypto.randomUUID().slice(0, 8);
+  console.error(`[${ref}] ${c.req.method} ${c.req.path}`, err);
+  return c.json({ error: `服务器内部错误（编号 ${ref}）` }, 500);
 });
 
 // 非 /api 路径（理论上由 assets 直接处理，这里作为兜底）

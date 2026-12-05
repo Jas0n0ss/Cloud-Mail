@@ -49,11 +49,16 @@ export default function Settings({ tab }: { tab: string }) {
   const { user } = useApp();
   const tabs = TABS.filter((t) => !t.admin || user?.role === 'admin');
   const current = tabs.find((t) => t.id === tab) ? tab : 'general';
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    navRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [current]);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <header className="glass hairline-b px-6 pb-0 pt-3.5 pl-12 md:pl-6">
-        <h2 className="t-title mb-2.5">设置</h2>
-        <nav className="scroll -mb-px flex gap-1 overflow-x-auto" role="tablist">
+      <header className="glass hairline-b px-2 pb-0 pt-3.5 md:px-6">
+        <h2 className="t-title mb-2.5 pl-10 md:pl-0">设置</h2>
+        {/* 手机上标签横向滑动，当前标签自动滚到可见位置 */}
+        <nav ref={navRef} className="no-scrollbar -mb-px flex gap-1 overflow-x-auto" role="tablist">
           {tabs.map((t) => (
             <button
               key={t.id}
@@ -88,12 +93,12 @@ export default function Settings({ tab }: { tab: string }) {
 function Group({ title, desc, children, action }: { title: string; desc?: ReactNode; children: ReactNode; action?: ReactNode }) {
   return (
     <section className="mb-7">
-      <div className="mb-2.5 flex items-end justify-between gap-3 px-1">
-        <div>
+      <div className="mb-2.5 px-1">
+        <div className="flex items-center justify-between gap-3">
           <h3 className="t-headline">{title}</h3>
-          {desc && <p className="t-footnote mt-0.5 text-fg-2">{desc}</p>}
+          {action}
         </div>
-        {action}
+        {desc && <p className="t-footnote mt-0.5 text-fg-2">{desc}</p>}
       </div>
       <div className="card rounded-2xl">{children}</div>
     </section>
@@ -102,8 +107,9 @@ function Group({ title, desc, children, action }: { title: string; desc?: ReactN
 
 function Row({ label, hint, children, first }: { label: ReactNode; hint?: ReactNode; children?: ReactNode; first?: boolean }) {
   return (
-    <div className={`flex items-center gap-4 px-4 py-3 ${first ? '' : 'hairline-t'}`}>
-      <div className="min-w-0 flex-1">
+    // 控件放不下时换到下一行（手机上的分段选择器、多个按钮），不把说明文字挤成窄条
+    <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${first ? '' : 'hairline-t'}`}>
+      <div className="min-w-[12rem] flex-1">
         <div className="text-[13.5px]">{label}</div>
         {hint && <div className="t-footnote mt-0.5 text-fg-2">{hint}</div>}
       </div>
@@ -1273,6 +1279,46 @@ function RegistrationSettings() {
   );
 }
 
+/** 收信出错时原文存在 R2 failed/ 下，这里列出来供管理员重新导入；没有失败记录时不显示 */
+function FailedMail() {
+  const toast = useToast();
+  const { data, reload } = useAsync(() => api.get<{ items: { key: string; size: number; uploaded: string; to: string; from: string; error: string }[] }>('/settings/failed-mail'), []);
+  if (!data?.items.length) return null;
+
+  async function act(fn: () => Promise<unknown>, msg: string) {
+    try {
+      await fn();
+      toast(msg, 'success');
+      reload();
+    } catch (e) {
+      toast((e as Error).message, 'error');
+    }
+  }
+
+  return (
+    <Group title="收信失败的邮件" desc="处理来信时出错，原文已经保存，没有丢失。修复问题后可以重新导入">
+      {data.items.map((it, i) => (
+        <Row key={it.key} first={i === 0} label={`${it.from || '未知发件人'} → ${it.to || '未知收件人'}`} hint={`${formatTime(Date.parse(it.uploaded))} · ${it.error || '未知错误'}`}>
+          <div className="flex flex-none gap-1.5">
+            <button className="btn btn-secondary !h-7" onClick={() => act(() => api.post('/settings/failed-mail/retry', { key: it.key }), '已重新导入')}>
+              重新导入
+            </button>
+            <button className="btn btn-ghost !h-7" onClick={() => act(() => downloadFile(`/settings/failed-mail/raw?key=${encodeURIComponent(it.key)}`, 'failed.eml'), '已下载')}>
+              下载
+            </button>
+            <button
+              className="btn btn-ghost !h-7 !text-danger"
+              onClick={() => confirm('删除这封邮件的原文？删除后无法恢复') && act(() => api.del(`/settings/failed-mail?key=${encodeURIComponent(it.key)}`), '已删除')}
+            >
+              删除
+            </button>
+          </div>
+        </Row>
+      ))}
+    </Group>
+  );
+}
+
 function UsersAdmin() {
   const toast = useToast();
   const { user: me, refreshMe } = useApp();
@@ -1291,6 +1337,7 @@ function UsersAdmin() {
 
   return (
     <>
+      <FailedMail />
       <RegistrationSettings />
       <Group
         title="用户管理"
@@ -1456,7 +1503,7 @@ function MailClients() {
     const device = prompt('这个密码给哪台设备用？（用于区分，可随时吊销）', 'iPhone 邮件');
     if (!device) return;
     try {
-      const r = await api.post<{ key: string }>('/settings/api-keys', { name: `邮件客户端：${device}` });
+      const r = await api.post<{ key: string }>('/settings/api-keys', { name: `邮件客户端：${device}`, scope: 'mail' });
       setCreated(r.key);
     } catch (e) {
       toast((e as Error).message, 'error');

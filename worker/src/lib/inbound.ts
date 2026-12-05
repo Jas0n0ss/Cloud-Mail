@@ -56,6 +56,40 @@ async function resolveMailbox(env: Env, recipient: string): Promise<MailboxRow |
 }
 
 export async function handleEmail(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
+  // 先把原文读进内存（流只能读一次），后面任何一步出错都还能把原文存下来，不丢信
+  const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
+  try {
+    await processEmail(message, env, ctx, raw);
+  } catch (e) {
+    const err = (e as Error)?.stack || String(e);
+    const key = `failed/${new Date().toISOString().slice(0, 10)}/${uid('msg')}.eml`;
+    console.error(`inbound failed, raw saved to ${key}`, err);
+    await env.BUCKET.put(key, raw, {
+      httpMetadata: { contentType: 'message/rfc822' },
+      customMetadata: { to: message.to, from: message.from, error: err.slice(0, 1000) },
+    });
+  }
+}
+
+/** 管理员重新导入一封收信失败的邮件（原文在 R2 failed/ 下）。成功后删除失败记录 */
+export async function retryFailedEmail(env: Env, key: string): Promise<void> {
+  if (!key.startsWith('failed/')) throw new Error('无效的记录');
+  const obj = await env.BUCKET.get(key);
+  if (!obj) throw new Error('记录不存在');
+  const raw = new Uint8Array(await obj.arrayBuffer());
+  const meta = obj.customMetadata || {};
+  let rejected = '';
+  const fake = {
+    to: meta.to || '',
+    from: meta.from || '',
+    setReject: (r: string) => (rejected = r),
+  } as unknown as ForwardableEmailMessage;
+  await processEmail(fake, env, { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext, raw);
+  if (rejected) throw new Error(rejected);
+  await env.BUCKET.delete(key);
+}
+
+async function processEmail(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext, raw: Uint8Array): Promise<void> {
   await ensureBootstrap(env);
   const recipient = message.to.toLowerCase();
   const mailbox = await resolveMailbox(env, recipient);
@@ -64,7 +98,6 @@ export async function handleEmail(message: ForwardableEmailMessage, env: Env, ct
     return;
   }
 
-  const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
   const parsed = await PostalMime.parse(raw);
   const ts = now();
   const id = uid('msg');

@@ -1,5 +1,5 @@
 import { Check, Loader2, X } from 'lucide-react';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { avatarColor, initials } from '../lib/format';
 import type { Address } from '../lib/types';
@@ -88,6 +88,16 @@ export function Modal({
 export function Menu({ trigger, children, align = 'left', width = 220 }: { trigger: (open: boolean) => ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; width?: number }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  // 手机等窄屏上菜单可能伸出屏幕：打开后测量，超出多少就往回挪多少
+  useLayoutEffect(() => {
+    const el = pop.current;
+    if (!open || !el) return;
+    el.style.translate = '';
+    const r = el.getBoundingClientRect();
+    const shift = r.right > innerWidth - 8 ? innerWidth - 8 - r.right : r.left < 8 ? 8 - r.left : 0;
+    if (shift) el.style.translate = `${shift}px 0`;
+  }, [open]);
   useEffect(() => {
     if (!open) return;
     const on = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
@@ -103,7 +113,7 @@ export function Menu({ trigger, children, align = 'left', width = 220 }: { trigg
     <div className="relative" ref={ref}>
       <div onClick={() => setOpen((o) => !o)}>{trigger(open)}</div>
       {open && (
-        <div className={`elevated anim-pop scroll absolute z-40 mt-1.5 max-h-[75vh] overflow-y-auto rounded-xl p-1.5 ${align === 'right' ? 'right-0' : 'left-0'}`} style={{ width }}>
+        <div ref={pop} className={`elevated anim-pop scroll absolute z-40 mt-1.5 max-h-[75vh] overflow-y-auto rounded-xl p-1.5 ${align === 'right' ? 'right-0' : 'left-0'}`} style={{ width, maxWidth: 'calc(100vw - 16px)' }}>
           {children(() => setOpen(false))}
         </div>
       )}

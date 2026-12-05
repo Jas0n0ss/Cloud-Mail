@@ -1,0 +1,8 @@
+# Workers Static Assets 响应头。
+# 阅读 HTML 邮件用的 srcdoc iframe 会继承这里的 CSP，所以图片、样式、字体要放开远程来源；
+# 是否加载远程图片由 HtmlEmail 里 iframe 自己的 CSP 再收紧。脚本只允许本站。
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https: http:; img-src * data: blob:; font-src * data:; media-src * data: blob:; connect-src 'self'; frame-src 'self' blob:; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
