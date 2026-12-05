@@ -1,4 +1,4 @@
-# 推送到 main 时自动部署 Worker：类型检查 → 构建前端 → 执行 D1 迁移 → wrangler deploy
+# 推送到 main 时自动部署 Worker：类型检查 → 单元测试 → 构建前端 → 执行 D1 迁移 → wrangler deploy
 #
 # 需要在仓库 Settings → Secrets and variables → Actions 中添加：
 #   CLOUDFLARE_API_TOKEN   Cloudflare API 令牌（权限见 DEPLOY.md「自动部署」一节）
@@ -43,7 +43,7 @@ jobs:
 
       - run: npm ci
 
-      - name: Type check and build
+      - name: Type check, test and build
         run: npm run build
 
       - name: Check token

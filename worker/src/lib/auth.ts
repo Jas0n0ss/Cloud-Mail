@@ -33,7 +33,7 @@ interface UserRow {
 }
 
 /** 邮件客户端密码（scope = mail）能访问的接口：网关收信同步、发信、读取账号信息 */
-const MAIL_SCOPE = /^\/api\/(sync(\/|$)|send$|auth\/me$)/;
+export const MAIL_SCOPE = /^\/api\/(sync(\/|$)|send$|auth\/me$)/;
 
 /** 支持三种凭据：Authorization: Bearer <JWT> / Authorization: Bearer cm_xxx / X-API-Key: cm_xxx */
 export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {

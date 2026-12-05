@@ -8,7 +8,7 @@
     "dev": "npm run build:web && concurrently -k -n worker,web -c blue,magenta \"wrangler dev --port 8787\" \"vite --config web/vite.config.ts\"",
     "dev:worker": "wrangler dev --port 8787",
     "dev:web": "vite --config web/vite.config.ts",
-    "build": "npm run typecheck && npm run build:web",
+    "build": "npm run typecheck && npm test && npm run build:web",
     "build:web": "vite build --config web/vite.config.ts",
     "typecheck": "tsc -p worker/tsconfig.json --noEmit && tsc -p web/tsconfig.json --noEmit",
     "db:migrate:local": "wrangler d1 migrations apply cloud-mail-db --local",
@@ -16,7 +16,8 @@
     "admin:init:local": "node scripts/init-admin.mjs --local",
     "admin:init:remote": "node scripts/init-admin.mjs --remote",
     "setup": "node scripts/setup.mjs",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "test": "vitest run --dir worker/test"
   },
   "dependencies": {
     "dompurify": "^3.5.1",
@@ -38,6 +39,7 @@
     "tailwindcss": "^4.3.5",
     "typescript": "^5.9.3",
     "vite": "^8.4.1",
+    "vitest": "^5.1.2",
     "wrangler": "^4.170.0"
   },
   "allowScripts": {

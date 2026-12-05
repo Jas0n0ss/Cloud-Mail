@@ -42,7 +42,7 @@ export function parseAddressList(input: unknown): Address[] {
   if (!input) return [];
   if (Array.isArray(input)) {
     return input
-      .map((x) => (typeof x === 'string' ? parseAddressList(x)[0] : x && typeof x === 'object' ? { name: String((x as any).name || ''), address: String((x as any).address || '').trim() } : null))
+      .map((x) => (typeof x === 'string' ? parseAddressList(x)[0] : x && typeof x === 'object' ? { name: String((x as any).name || ''), address: String((x as any).address || '').trim().toLowerCase() } : null))
       .filter((x): x is Address => !!x && isEmail(x.address));
   }
   const out: Address[] = [];
