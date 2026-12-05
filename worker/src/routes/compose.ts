@@ -284,7 +284,7 @@ export async function deliverAndStore(env: Env, user: AuthUser, d: DeliverInput)
     env.DB.prepare('UPDATE threads SET is_trashed = 0 WHERE id = ?').bind(threadId),
   ]);
   await refreshThread(env, threadId);
-  await touchContacts(env, user.id, [...to, ...cc, ...bcc], [sender.address]);
+  await touchContacts(env, user.id, [...to, ...cc, ...bcc], [sender.address], true);
 
   if (d.draftId) {
     await env.DB.prepare(`DELETE FROM messages WHERE id = ? AND user_id = ? AND status = 'draft'`).bind(d.draftId, user.id).run();

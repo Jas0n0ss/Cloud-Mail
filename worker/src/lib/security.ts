@@ -146,11 +146,8 @@ export async function evaluateInbound(
 }
 
 async function hasWrittenTo(env: Env, userId: string, addr: string): Promise<boolean> {
-  const row = await env.DB.prepare(
-    `SELECT 1 FROM messages WHERE user_id = ? AND direction = 'outbound' AND status = 'sent' AND (to_addrs LIKE ? OR cc_addrs LIKE ?) LIMIT 1`,
-  )
-    .bind(userId, `%"${addr}"%`, `%"${addr}"%`)
-    .first();
+  // 通讯录 (user_id, email) 有唯一索引，一次索引查找
+  const row = await env.DB.prepare('SELECT 1 FROM contacts WHERE user_id = ? AND email = ? AND sent_count > 0').bind(userId, addr).first();
   return !!row;
 }
 

@@ -90,7 +90,8 @@ export async function refreshThread(env: Env, threadId: string): Promise<void> {
 }
 
 /** 通讯录交互频率统计 */
-export async function touchContacts(env: Env, userId: string | null, addrs: Address[], ownAddresses: string[] = []): Promise<void> {
+/** sent = true：这是我发出的邮件，对方记为「写过信的联系人」（sent_count + 1） */
+export async function touchContacts(env: Env, userId: string | null, addrs: Address[], ownAddresses: string[] = [], sent = false): Promise<void> {
   if (!userId) return;
   const own = new Set(ownAddresses.map((a) => a.toLowerCase()));
   const ts = now();
@@ -99,10 +100,11 @@ export async function touchContacts(env: Env, userId: string | null, addrs: Addr
     .slice(0, 50)
     .map((a) =>
       env.DB.prepare(
-        `INSERT INTO contacts (id, user_id, name, email, interaction_count, last_interaction_at, created_at) VALUES (?, ?, ?, ?, 1, ?, ?)
+        `INSERT INTO contacts (id, user_id, name, email, interaction_count, last_interaction_at, created_at, sent_count) VALUES (?, ?, ?, ?, 1, ?, ?, ?)
          ON CONFLICT(user_id, email) DO UPDATE SET interaction_count = interaction_count + 1, last_interaction_at = excluded.last_interaction_at,
+           sent_count = contacts.sent_count + excluded.sent_count,
            name = CASE WHEN contacts.name = '' THEN excluded.name ELSE contacts.name END`,
-      ).bind(uid('ct'), userId, a.name || '', a.address.toLowerCase(), ts, ts),
+      ).bind(uid('ct'), userId, a.name || '', a.address.toLowerCase(), ts, ts, sent ? 1 : 0),
     );
   if (stmts.length) await env.DB.batch(stmts);
 }
