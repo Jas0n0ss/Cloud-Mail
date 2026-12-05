@@ -11,6 +11,7 @@ import type { Address, AppEnv, AuthUser, Env } from '../env';
 import { currentUser, HttpError } from '../lib/auth';
 import { accessibleMailboxes, sendableAddresses, storeBody, type MailboxRow } from '../lib/db';
 import { buildMime } from '../lib/mime';
+import { sendWhenDue } from '../lib/outbox';
 import { sendEmail } from '../lib/sender';
 import { findOrCreateThread, refreshThread, touchContacts } from '../lib/threads';
 import { domainOf, fileKeySafeMsgId, now, parseAddressList, parseJSON, parseReferences, preview, safeFilename, uid, yearMonth } from '../lib/util';
@@ -297,7 +298,7 @@ export async function deliverAndStore(env: Env, user: AuthUser, d: DeliverInput)
 compose.get('/drafts', async (c) => {
   const user = currentUser(c);
   const { results } = await c.env.DB.prepare(
-    `SELECT id, subject, text_preview, from_address, to_addrs, body_mode, updated_at FROM messages WHERE user_id = ? AND status = 'draft' ORDER BY updated_at DESC LIMIT 200`,
+    `SELECT id, subject, text_preview, from_address, to_addrs, body_mode, updated_at, send_at, send_error FROM messages WHERE user_id = ? AND status = 'draft' ORDER BY updated_at DESC LIMIT 200`,
   )
     .bind(user.id)
     .all<Record<string, unknown>>();
@@ -331,7 +332,12 @@ compose.get('/drafts/:id', async (c) => {
 compose.post('/drafts', async (c) => {
   const user = currentUser(c);
   const p = await c.req.json<ComposePayload>();
-  const { sender, storeBox } = await resolveFrom(c.env, user, p.from);
+  return c.json({ ok: true, ...(await saveDraft(c.env, user, p)) });
+});
+
+/** 保存草稿（新建或更新），返回草稿 ID */
+async function saveDraft(env: Env, user: AuthUser, p: ComposePayload): Promise<{ id: string; updated_at: number }> {
+  const { sender, storeBox } = await resolveFrom(env, user, p.from);
   const mode = p.mode === 'markdown' ? 'markdown' : 'plain';
   const ts = now();
   const meta = JSON.stringify({ attachments: p.attachments || [], replyToMessageId: p.replyToMessageId || null });
@@ -350,22 +356,52 @@ compose.post('/drafts', async (c) => {
     ts,
   ];
   if (p.draftId) {
-    const r = await c.env.DB.prepare(
+    const r = await env.DB.prepare(
       `UPDATE messages SET mailbox_id = ?, from_address = ?, from_name = ?, to_addrs = ?, cc_addrs = ?, bcc_addrs = ?, subject = ?, text_preview = ?,
         body_mode = ?, body_source = ?, draft_meta = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'draft'`,
     )
       .bind(...fields, p.draftId, user.id)
       .run();
-    if (r.meta.changes) return c.json({ ok: true, id: p.draftId, updated_at: ts });
+    if (r.meta.changes) return { id: p.draftId, updated_at: ts };
   }
   const id = uid('msg');
-  await c.env.DB.prepare(
+  await env.DB.prepare(
     `INSERT INTO messages (mailbox_id, from_address, from_name, to_addrs, cc_addrs, bcc_addrs, subject, text_preview, body_mode, body_source, draft_meta, updated_at,
       id, user_id, direction, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'outbound', 'draft', ?)`,
   )
     .bind(...fields, id, user.id, ts)
     .run();
-  return c.json({ ok: true, id, updated_at: ts });
+  return { id, updated_at: ts };
+}
+
+// ---------------- 定时发送 / 撤销发送 ----------------
+
+const MAX_SCHEDULE_MS = 30 * 24 * 3600_000;
+
+/** 存为待发草稿，到 sendAt 时发出。撤销窗口（几秒内）由 waitUntil 准时发，cron 每分钟兜底 */
+compose.post('/schedule', async (c) => {
+  const user = currentUser(c);
+  const p = await c.req.json<ComposePayload & { sendAt: number }>();
+  const sendAt = Math.round(Number(p.sendAt));
+  const ts = now();
+  if (!Number.isFinite(sendAt) || sendAt < ts - 60_000 || sendAt > ts + MAX_SCHEDULE_MS) throw new HttpError(400, '发送时间需要在未来 30 天内');
+  const n = parseAddressList(p.to).length + parseAddressList(p.cc).length + parseAddressList(p.bcc).length;
+  if (!n) throw new HttpError(400, '请至少填写一个有效收件人');
+  if (n > 50) throw new HttpError(400, '单封邮件收件人不能超过 50 个');
+  const { id } = await saveDraft(c.env, user, p);
+  await c.env.DB.prepare(`UPDATE messages SET send_at = ?, send_error = NULL WHERE id = ? AND user_id = ? AND status = 'draft'`).bind(Math.max(sendAt, ts), id, user.id).run();
+  if (sendAt - ts < 25_000) c.executionCtx.waitUntil(sendWhenDue(c.env, id, sendAt).catch((e) => console.error('undo-window send failed', e)));
+  return c.json({ ok: true, id, sendAt });
+});
+
+/** 取消定时 / 撤销发送：退回普通草稿 */
+compose.post('/schedule/:id/cancel', async (c) => {
+  const user = currentUser(c);
+  const r = await c.env.DB.prepare(`UPDATE messages SET send_at = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'draft' AND send_at > 0`)
+    .bind(now(), c.req.param('id'), user.id)
+    .run();
+  if (!r.meta.changes) throw new HttpError(409, '邮件已发出或不在待发送状态');
+  return c.json({ ok: true });
 });
 
 compose.delete('/drafts/:id', async (c) => {

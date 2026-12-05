@@ -2,6 +2,7 @@ import {
   Archive,
   ArchiveRestore,
   CheckSquare,
+  Clock,
   FileEdit,
   Inbox,
   ListChecks,
@@ -23,7 +24,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Reader from '../components/Reader';
 import { Avatar, Empty, Spinner, useToast } from '../components/ui';
 import { api } from '../lib/api';
-import { displayName, formatTime } from '../lib/format';
+import { displayName, formatFullTime, formatTime } from '../lib/format';
 import { navigate } from '../lib/router';
 import { useApp } from '../lib/store';
 import type { DraftSummary, Folder, Thread } from '../lib/types';
@@ -394,7 +395,11 @@ function DraftList() {
   }, [dataVersion, toast]);
 
   async function open(id: string) {
+    const d = drafts?.find((x) => x.id === id);
+    if (d?.send_at === -1) return toast('这封邮件正在发送', 'info');
+    if (d?.send_at && !confirm('这封邮件已定时发送。打开编辑会取消定时，继续吗？')) return;
     try {
+      if (d?.send_at) await api.post(`/compose/schedule/${id}/cancel`);
       const r = await api.get<{ draft: Parameters<typeof openComposer>[0] }>(`/compose/drafts/${id}`);
       openComposer({ ...r.draft, draftId: id });
     } catch (e) {
@@ -406,7 +411,7 @@ function DraftList() {
     <>
       <header className="glass hairline-b px-4 pb-3 pt-3 pl-12 md:pl-4">
         <h2 className="t-title">草稿</h2>
-        <div className="t-caption text-fg-3">{drafts?.length ?? 0} 封草稿 · 写信时自动保存</div>
+        <div className="t-caption text-fg-3">{drafts?.length ?? 0} 封草稿 · 写信时自动保存，定时发送的邮件也在这里</div>
       </header>
       <div className="scroll min-h-0 flex-1">
         {!drafts ? (
@@ -425,6 +430,13 @@ function DraftList() {
                     <span className="t-caption text-fg-3">{formatTime(d.updated_at)}</span>
                   </div>
                   <div className="truncate text-[13px]">{d.subject || '（无主题）'}</div>
+                  {d.send_at ? (
+                    <div className="t-footnote flex items-center gap-1 text-accent">
+                      <Clock size={12} /> {d.send_at === -1 ? '正在发送…' : `定时：${formatFullTime(d.send_at)}`}
+                    </div>
+                  ) : d.send_error ? (
+                    <div className="t-footnote truncate text-danger">定时发送失败：{d.send_error}</div>
+                  ) : null}
                   <div className="t-footnote truncate text-fg-2">{d.text_preview || '（空）'}</div>
                 </div>
                 <button

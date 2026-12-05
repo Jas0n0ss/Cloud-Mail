@@ -11,6 +11,7 @@ import { renderMarkdownEmail } from '@shared/markdown';
 import {
   CheckCheck,
   ChevronDown,
+  Clock,
   Columns2,
   Eye,
   FileSignature,
@@ -28,12 +29,12 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
-import { formatSize, htmlToText } from '../lib/format';
+import { formatFullTime, formatSize, htmlToText } from '../lib/format';
 import { useApp } from '../lib/store';
 import type { Address, ComposeAttachment, ComposeInit } from '../lib/types';
 import DrivePicker from './DrivePicker';
 import TagInput from './TagInput';
-import { Menu, MenuItem, MenuSep, Segmented, useToast } from './ui';
+import { Menu, MenuItem, MenuSep, Modal, Segmented, useToast } from './ui';
 
 type Mode = 'markdown' | 'plain';
 
@@ -57,7 +58,7 @@ const AI_ACTIONS = [
 ];
 
 export default function Composer({ init }: { init: ComposeInit }) {
-  const { mailboxes, user, closeComposer, bump } = useApp();
+  const { mailboxes, user, closeComposer, openComposer, bump } = useApp();
   const toast = useToast();
   const [from, setFrom] = useState(init.from || user?.default_from || mailboxes[0]?.address || '');
   const [to, setTo] = useState<Address[]>(init.to || []);
@@ -70,6 +71,7 @@ export default function Composer({ init }: { init: ComposeInit }) {
   const [attachments, setAttachments] = useState<ComposeAttachment[]>(init.attachments || []);
   const [uploading, setUploading] = useState(0);
   const [draftId, setDraftId] = useState<string | undefined>(init.draftId);
+  const [scheduling, setScheduling] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [sending, setSending] = useState(false);
   const [preview, setPreview] = useState<'off' | 'split' | 'only'>('off');
@@ -155,14 +157,37 @@ export default function Composer({ init }: { init: ComposeInit }) {
     closeComposer();
   }
 
-  async function send() {
+  /** 撤销发送的等待秒数，0 = 关闭（设置 → 通用） */
+  const undoSeconds = () => Number(localStorage.getItem('cm.undoSend') ?? 10) || 0;
+
+  async function send(sendAt?: number) {
     if (!to.length && !cc.length && !bcc.length) return toast('请填写收件人', 'error');
     if (uploading) return toast('附件仍在上传中', 'error');
     if (!subject.trim() && !confirm('邮件没有主题，确定发送吗？')) return;
+    const wait = sendAt ? 0 : undoSeconds();
     setSending(true);
     try {
-      await api.post('/compose/send', payload());
-      toast(mode === 'markdown' ? '已发送（Markdown 已渲染为 HTML）' : '已发送（原样纯文本）', 'success');
+      if (!sendAt && !wait) {
+        await api.post('/compose/send', payload());
+        toast(mode === 'markdown' ? '已发送（Markdown 已渲染为 HTML）' : '已发送（原样纯文本）', 'success');
+      } else {
+        const r = await api.post<{ id: string }>('/compose/schedule', { ...payload(), sendAt: sendAt ?? Date.now() + wait * 1000 });
+        if (sendAt) toast(`已定时：${formatFullTime(sendAt)} 发送`, 'success');
+        else
+          toast(`${wait} 秒后发送`, 'info', {
+            label: '撤销',
+            ms: wait * 1000,
+            run: async () => {
+              try {
+                await api.post(`/compose/schedule/${r.id}/cancel`);
+                const d = await api.get<{ draft: ComposeInit }>(`/compose/drafts/${r.id}`);
+                openComposer({ ...d.draft, draftId: r.id });
+              } catch (e) {
+                toast((e as Error).message, 'error');
+              }
+            },
+          });
+      }
       bump();
       closeComposer();
     } catch (e) {
@@ -422,8 +447,11 @@ export default function Composer({ init }: { init: ComposeInit }) {
           )}
 
           <div className="hairline-t flex flex-none items-center gap-2 px-4 py-2.5">
-            <button className="btn btn-primary !px-4" onClick={send} disabled={sending}>
+            <button className="btn btn-primary !px-4" onClick={() => send()} disabled={sending}>
               {sending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} 发送
+            </button>
+            <button className="icon-btn" title="定时发送" aria-label="定时发送" onClick={() => setScheduling(true)} disabled={sending}>
+              <Clock size={15} />
             </button>
             <span className="t-caption hidden text-fg-3 sm:inline">⌘/Ctrl + Enter</span>
             <div className="flex-1" />
@@ -437,7 +465,59 @@ export default function Composer({ init }: { init: ComposeInit }) {
           </div>
         </>
       )}
+      <ScheduleModal open={scheduling} onClose={() => setScheduling(false)} onPick={(t) => (setScheduling(false), send(t))} />
       <DrivePicker open={drivePicker} onClose={() => setDrivePicker(false)} onPick={(files) => touch(setAttachments)([...attachments, ...files.filter((f) => !attachments.some((a) => a.key === f.key))])} />
     </div>
+  );
+}
+
+/** 定时发送：常用时间 + 自定义 */
+function ScheduleModal({ open, onClose, onPick }: { open: boolean; onClose: () => void; onPick: (ts: number) => void }) {
+  const at = (days: number, h: number, weekday?: number) => {
+    const d = new Date();
+    if (weekday !== undefined) days = ((weekday - d.getDay() + 7) % 7) || 7;
+    d.setDate(d.getDate() + days);
+    d.setHours(h, 0, 0, 0);
+    return d.getTime();
+  };
+  const presets = [
+    { label: '明天上午', ts: at(1, 8) },
+    { label: '明天下午', ts: at(1, 13) },
+    { label: '下周一上午', ts: at(0, 8, 1) },
+  ];
+  const local = (ts: number) => new Date(ts - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  const [custom, setCustom] = useState(() => local(Date.now() + 3600_000));
+  const ts = new Date(custom).getTime();
+  const valid = ts > Date.now() && ts < Date.now() + 30 * 86400_000;
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="定时发送"
+      width={380}
+      footer={
+        <>
+          <button className="btn btn-secondary" onClick={onClose}>
+            取消
+          </button>
+          <button className="btn btn-primary" disabled={!valid} onClick={() => onPick(ts)}>
+            定时发送
+          </button>
+        </>
+      }
+    >
+      <div className="space-y-1">
+        {presets.map((p) => (
+          <button key={p.label} className="flex h-10 w-full items-center justify-between rounded-lg px-3 text-[13px] hover:bg-hover" onClick={() => onPick(p.ts)}>
+            <span>{p.label}</span>
+            <span className="text-fg-2">{formatFullTime(p.ts)}</span>
+          </button>
+        ))}
+      </div>
+      <label className="t-footnote mt-3 block text-fg-2">
+        自定义时间（30 天内）
+        <input type="datetime-local" className="input mt-1" value={custom} min={local(Date.now())} onChange={(e) => setCustom(e.target.value)} />
+      </label>
+    </Modal>
   );
 }

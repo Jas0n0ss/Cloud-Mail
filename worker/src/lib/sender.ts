@@ -54,12 +54,25 @@ async function sendViaResend(env: Env, mail: OutgoingEmail): Promise<SendResult>
       content_type: a.contentType,
     }));
   }
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const data = (await res.json().catch(() => ({}))) as { id?: string; message?: string; name?: string };
-  if (!res.ok) throw new HttpError(502, `Resend 发信失败（${res.status}）：${data.message || data.name || '未知错误'}`);
+  // 网络错误、429 和 5xx 自动重试；同一封信带同一个 Idempotency-Key，Resend 24 小时内不会重复发出
+  const idemKey = mail.headers?.['X-Entity-Ref-ID'] || crypto.randomUUID();
+  let res: Response | null = null;
+  let data: { id?: string; message?: string; name?: string } = {};
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, attempt * 1500));
+    try {
+      res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': idemKey },
+        body: JSON.stringify(body),
+      });
+    } catch (e) {
+      if (attempt === 2) throw new HttpError(502, `无法连接 Resend：${(e as Error).message}`);
+      continue;
+    }
+    data = (await res.json().catch(() => ({}))) as typeof data;
+    if (res.ok || (res.status !== 429 && res.status < 500)) break;
+  }
+  if (!res?.ok) throw new HttpError(502, `Resend 发信失败（${res?.status}）：${data.message || data.name || '未知错误'}`);
   return { provider: 'resend', providerId: data.id || null };
 }

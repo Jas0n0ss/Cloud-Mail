@@ -10,6 +10,7 @@ import type { AppEnv, Env } from './env';
 import { HttpError, requireAuth } from './lib/auth';
 import { ensureBootstrap } from './lib/db';
 import { handleEmail } from './lib/inbound';
+import { flushOutbox } from './lib/outbox';
 import aiRoutes from './routes/ai';
 import authRoutes from './routes/auth';
 import composeRoutes, { sendComposed, type ComposePayload } from './routes/compose';
@@ -86,7 +87,11 @@ export default {
     await handleEmail(message, env, ctx);
   },
   // 每天一次：过期垃圾邮件移到垃圾箱，再清理垃圾箱和无用文件
-  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+  async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    if (event.cron === '* * * * *') {
+      ctx.waitUntil(flushOutbox(env).catch((e) => console.error('outbox failed', e)));
+      return;
+    }
     ctx.waitUntil(
       (async () => {
         console.log(`purged ${await purgeOldSpam(env)} spam threads`);

@@ -10,7 +10,7 @@ interface ToastItem {
   id: number;
   text: string;
   kind: ToastKind;
-  action?: { label: string; run: () => void };
+  action?: { label: string; run: () => void; /** 显示时长（毫秒） */ ms?: number };
 }
 const ToastCtx = createContext<(text: string, kind?: ToastKind, action?: ToastItem['action']) => void>(() => {});
 export const useToast = () => useContext(ToastCtx);
@@ -20,7 +20,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const push = useCallback((text: string, kind: ToastKind = 'info', action?: ToastItem['action']) => {
     const id = Date.now() + Math.random();
     setItems((s) => [...s.slice(-3), { id, text, kind, action }]);
-    setTimeout(() => setItems((s) => s.filter((t) => t.id !== id)), kind === 'error' ? 6000 : 3500);
+    setTimeout(() => setItems((s) => s.filter((t) => t.id !== id)), action?.ms ?? (kind === 'error' ? 6000 : 3500));
   }, []);
   return (
     <ToastCtx.Provider value={push}>

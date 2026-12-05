@@ -90,6 +90,10 @@ export interface DraftSummary {
   to: Address[];
   body_mode: string;
   updated_at: number;
+  /** 定时发送时间；-1 = 正在发送 */
+  send_at: number | null;
+  /** 定时发送失败的原因 */
+  send_error: string | null;
 }
 
 export interface ComposeAttachment {
