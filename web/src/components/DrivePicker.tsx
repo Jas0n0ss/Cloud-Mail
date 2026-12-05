@@ -9,6 +9,8 @@ export interface DriveListing {
   path: string;
   folders: { name: string; path: string }[];
   files: { key: string; name: string; path: string; size: number; mime: string; uploaded: number }[];
+  /** 还有下一页时的游标 */
+  cursor?: string | null;
 }
 
 /** 从 R2 云盘选择文件作为附件 */
